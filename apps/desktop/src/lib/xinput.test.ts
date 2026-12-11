@@ -24,6 +24,7 @@ test("the four polling modes, Automatic first", () => {
 test("slots are described without inventing anything", () => {
   assert.equal(slotText({ kind: "empty" }).text, "Empty");
   assert.match(slotText({ kind: "nexusVirtual" }).text, /never read/);
+  assert.match(slotText({ kind: "nexusVirtual" }).text, /reported as NEXUS's own/, "not claimed as certain");
   assert.equal(slotText({ kind: "notSupported", vendorId: 0x045e, productId: 0x028e }).text, "Another controller, 045E:028E (not read)");
   const used = slotText({ kind: "used", vendorId: 0x3537, productId: 0x1022, description: null, physical: false });
   assert.equal(used.tone, "good");

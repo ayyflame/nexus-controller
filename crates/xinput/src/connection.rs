@@ -3,6 +3,14 @@
 //! [`XInputConnection::read_report`] polls `XInputGetState` at the current
 //! [`PollingMode`]'s interval and returns as soon as the state differs from
 //! the previous poll, so NEXUS processes each change as soon as it sees it.
+//!
+//! Polls are paced across calls, not just within one: a poll never starts
+//! sooner than one interval after the previous poll began, however soon the
+//! caller asks again. Without that, a caller that reads again straight after
+//! each report (the device manager's reader thread does) polls as fast as it
+//! can loop whenever the input keeps changing, whatever the mode: a busy
+//! loop. The interval is the configured target, so Maximum still allows
+//! 8,000 polls a second; it is never raised to a fixed cap.
 //! While nothing changes, the unchanged state is delivered every
 //! [`KEEPALIVE_INTERVAL`] anyway, so the engine can tell a controller held
 //! still (still reporting) from one that stopped answering, the same way it
@@ -70,6 +78,9 @@ pub struct XInputConnection {
     guide: bool,
     scheduler: PollScheduler,
     last: Option<Sample>,
+    /// When the most recent poll began: the next one starts one interval
+    /// later, across `read_report` calls.
+    last_poll: Option<Instant>,
     last_delivered: Option<Instant>,
     counter: u8,
     errors_in_row: u32,
@@ -105,6 +116,7 @@ impl XInputConnection {
             guide,
             scheduler: PollScheduler::default(),
             last: None,
+            last_poll: None,
             last_delivered: None,
             counter: 0,
             errors_in_row: 0,
@@ -125,6 +137,14 @@ impl XInputConnection {
 
     pub fn slot(&self) -> u8 {
         self.slot
+    }
+
+    /// When the next poll may start, if that is still ahead of `now`: one
+    /// interval (of the current mode) after the previous poll began. `None`
+    /// means poll now (also before the first poll).
+    fn next_poll_due(&self, now: Instant) -> Option<Instant> {
+        let due = self.last_poll? + self.scheduler.interval(self.mode(), now);
+        (due > now).then_some(due)
     }
 
     fn mode(&self) -> PollingMode {
@@ -252,28 +272,35 @@ impl HidConnection for XInputConnection {
             .checked_add(timeout)
             .unwrap_or(start + Duration::from_secs(3600));
         loop {
-            let polled_at = self.pacer.now();
-            let got = self.poll_once(buf)?;
             let now = self.pacer.now();
-            self.publish_if_due(now);
+            // Keep a steady cadence: the next poll is one interval after the
+            // previous one began (in this call or an earlier one), not after
+            // it ended, and not as soon as the caller asks.
+            if let Some(due) = self.next_poll_due(now) {
+                if now >= deadline {
+                    self.publish_if_due(now);
+                    return Ok(0);
+                }
+                let wait = due
+                    .saturating_duration_since(now)
+                    .max(MIN_WAIT)
+                    .min(deadline.saturating_duration_since(now));
+                self.pacer.wait(wait);
+                let after = self.pacer.now();
+                self.stats
+                    .waited(wait, after.saturating_duration_since(now));
+                continue;
+            }
+            self.last_poll = Some(now);
+            let got = self.poll_once(buf)?;
+            let after = self.pacer.now();
+            self.publish_if_due(after);
             if let Some(n) = got {
                 return Ok(n);
             }
-            if now >= deadline {
+            if after >= deadline {
                 return Ok(0);
             }
-            // Keep a steady cadence: the next poll is one interval after this
-            // one began, not after it ended.
-            let interval = self.scheduler.interval(self.mode(), now);
-            let until_next = (polled_at + interval).saturating_duration_since(now);
-            let wait = until_next
-                .max(MIN_WAIT)
-                .min(deadline.saturating_duration_since(now));
-            let before = self.pacer.now();
-            self.pacer.wait(wait);
-            let after = self.pacer.now();
-            self.stats
-                .waited(wait, after.saturating_duration_since(before));
         }
     }
 
@@ -605,8 +632,12 @@ mod tests {
         api.set(2, |s| s.identity = None);
         clock.advance(IDENTITY_RECHECK);
         let mut ended = false;
+        // Polls are paced (one per interval), so give each read time to poll.
         for _ in 0..IDENTITY_MISS_LIMIT {
-            if matches!(read(&mut c, Duration::ZERO), Err(HidError::Disconnected)) {
+            if matches!(
+                read(&mut c, Duration::from_millis(1)),
+                Err(HidError::Disconnected)
+            ) {
                 ended = true;
                 break;
             }
@@ -693,6 +724,228 @@ mod tests {
             read(&mut c, Duration::from_millis(1)),
             Err(HidError::Disconnected)
         ));
+    }
+
+    use crate::polling::HIGH_PERFORMANCE_INTERVAL;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    const FIXED_MODES: [(PollingMode, Duration); 3] = [
+        (PollingMode::Standard, STANDARD_INTERVAL),
+        (PollingMode::HighPerformance, HIGH_PERFORMANCE_INTERVAL),
+        (PollingMode::Maximum, MAXIMUM_INTERVAL),
+    ];
+
+    /// A connection on `slot` whose fake clock runs the hook made by `hook`
+    /// after every wait (to change the input at exact moments).
+    fn setup_hooked(
+        slot: u8,
+        mode: PollingMode,
+        hook: impl FnOnce(Arc<ScriptedXInput>, Instant) -> fake::WaitHook,
+    ) -> (Arc<ScriptedXInput>, FakeClock, XInputConnection) {
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(slot, VENDOR_ID_GAMESIR, PID);
+        let clock = FakeClock::new();
+        let mut pacer = FakePacer::new(clock.clone());
+        pacer.hook = Some(hook(api.clone(), clock.get()));
+        let conn = XInputConnection::new(
+            api.clone(),
+            slot,
+            ident(),
+            Box::new(pacer),
+            VirtualSlots::new(),
+        )
+        .with_mode(mode);
+        (api, clock, conn)
+    }
+
+    #[test]
+    fn sustained_changes_are_polled_once_per_interval_not_as_fast_as_the_caller_reads() {
+        // The device manager reads again straight after every report. With
+        // the input different on every poll, each read must still wait for
+        // its poll to be due: one poll per interval, in every mode.
+        for (mode, interval) in FIXED_MODES {
+            let (api, clock, mut c) = setup(1, mode);
+            read(&mut c, Duration::ZERO).unwrap().unwrap();
+            let (t0, calls0) = (clock.get(), api.state_calls.load(Relaxed));
+            clock.waits.lock().unwrap().clear();
+            for i in 1..=200i16 {
+                api.press(
+                    1,
+                    Gamepad {
+                        thumb_lx: i,
+                        ..Default::default()
+                    },
+                );
+                let d = read(&mut c, Duration::from_millis(100)).unwrap().unwrap();
+                assert_eq!(d.sample.pad.thumb_lx, i, "{mode:?}: every change delivered");
+            }
+            let polls = api.state_calls.load(Relaxed) - calls0;
+            let elapsed = clock.get() - t0;
+            assert_eq!(polls, 200, "{mode:?}: one poll per change, none wasted");
+            assert_eq!(
+                elapsed,
+                interval * 200,
+                "{mode:?}: exactly one interval apart"
+            );
+            let waits = clock.waits.lock().unwrap().clone();
+            assert!(waits.iter().all(|w| *w == interval), "{mode:?}: {waits:?}");
+        }
+    }
+
+    #[test]
+    fn zero_timeout_reads_never_poll_before_the_next_poll_is_due() {
+        // The device manager's stale-report skip reads with a zero timeout
+        // until nothing comes back (up to 512 times). That must not become
+        // a burst of polls while the input keeps changing.
+        let (api, clock, mut c) = setup(1, PollingMode::Maximum);
+        read(&mut c, Duration::ZERO).unwrap().unwrap();
+        let (t0, calls0) = (clock.get(), api.state_calls.load(Relaxed));
+        for i in 1..=512i16 {
+            api.press(
+                1,
+                Gamepad {
+                    thumb_lx: i,
+                    ..Default::default()
+                },
+            );
+            assert!(read(&mut c, Duration::ZERO).unwrap().is_none());
+        }
+        assert_eq!(
+            api.state_calls.load(Relaxed),
+            calls0,
+            "no poll before it is due"
+        );
+        assert_eq!(clock.get(), t0, "and no waiting either");
+        clock.advance(MAXIMUM_INTERVAL);
+        let d = read(&mut c, Duration::ZERO).unwrap().unwrap();
+        assert_eq!(d.sample.pad.thumb_lx, 512, "the newest state once due");
+    }
+
+    #[test]
+    fn a_poll_that_is_already_due_happens_at_once() {
+        // No latency is added when the caller comes back late (it was busy
+        // processing): the overdue poll is made immediately.
+        for (mode, interval) in FIXED_MODES {
+            let (api, clock, mut c) = setup(1, mode);
+            read(&mut c, Duration::ZERO).unwrap().unwrap();
+            clock.advance(interval + Duration::from_micros(30));
+            api.press(
+                1,
+                Gamepad {
+                    buttons: bits::A,
+                    ..Default::default()
+                },
+            );
+            clock.waits.lock().unwrap().clear();
+            let t = clock.get();
+            let d = read(&mut c, Duration::from_millis(100)).unwrap().unwrap();
+            assert_eq!(d.sample.pad.buttons, bits::A);
+            assert_eq!(clock.get(), t, "{mode:?}: no wait");
+            assert!(clock.waits.lock().unwrap().is_empty());
+        }
+    }
+
+    /// Reads like the device manager for `run` of fake time while the input
+    /// changes every 125 µs (a controller reporting at 8,000 Hz with a
+    /// moving stick). Returns (polls, reports, waits).
+    fn eight_khz_controller(mode: PollingMode, run: Duration) -> (u64, u64, Vec<Duration>) {
+        let (api, clock, mut c) = setup_hooked(1, mode, |api, start| {
+            let mut last = u128::MAX;
+            Box::new(move |now| {
+                let step = (now - start).as_nanos() / MAXIMUM_INTERVAL.as_nanos();
+                if step != last {
+                    last = step;
+                    api.press(
+                        1,
+                        Gamepad {
+                            thumb_lx: (step % 30_000) as i16,
+                            ..Default::default()
+                        },
+                    );
+                }
+            })
+        });
+        let t0 = clock.get();
+        let mut reports = 0;
+        while clock.get() - t0 < run {
+            if read(&mut c, Duration::from_millis(100)).unwrap().is_some() {
+                reports += 1;
+            }
+        }
+        let polls = api.state_calls.load(Relaxed);
+        let waits = clock.waits.lock().unwrap().clone();
+        (polls, reports, waits)
+    }
+
+    #[test]
+    fn an_8khz_controller_is_polled_at_the_mode_rate_up_to_8000_a_second() {
+        let run = Duration::from_millis(100);
+        for (mode, interval) in FIXED_MODES
+            .into_iter()
+            .chain([(PollingMode::Automatic, MAXIMUM_INTERVAL)])
+        {
+            let (polls, reports, waits) = eight_khz_controller(mode, run);
+            let expected = (run.as_micros() / interval.as_micros()) as u64;
+            assert!(
+                (expected..=expected + 1).contains(&polls),
+                "{mode:?}: {polls} polls in 100 ms, expected {expected}"
+            );
+            // Every poll sees a new state: nothing is polled for nothing,
+            // and Maximum (and Automatic while in use) keeps up with 8 kHz.
+            assert!(
+                reports + 1 >= polls,
+                "{mode:?}: {reports} reports, {polls} polls"
+            );
+            assert!(
+                waits.iter().all(|w| *w >= MIN_WAIT),
+                "{mode:?}: a wait shorter than {MIN_WAIT:?} (spinning)"
+            );
+        }
+    }
+
+    #[test]
+    fn an_idle_controller_is_polled_at_the_mode_rate_keep_alives_included() {
+        // A keep-alive report used to be followed by an immediate extra
+        // poll; now it waits its turn like any other.
+        for (mode, interval) in FIXED_MODES {
+            let (api, clock, mut c) = setup(1, mode);
+            let t0 = clock.get();
+            let mut reports = 0;
+            while clock.get() - t0 < Duration::from_millis(100) {
+                if read(&mut c, Duration::from_millis(100)).unwrap().is_some() {
+                    reports += 1;
+                }
+            }
+            let polls = api.state_calls.load(Relaxed);
+            let expected = (100_000 / interval.as_micros()) as u64;
+            assert!(
+                (expected..=expected + 1).contains(&polls),
+                "{mode:?}: {polls} polls in 100 ms, expected {expected}"
+            );
+            // The first state, then one keep-alive every 4 ms.
+            let keepalives = (100 / KEEPALIVE_INTERVAL.as_millis()) as u64;
+            assert!(
+                (keepalives..=keepalives + 1).contains(&reports),
+                "{mode:?}: {reports} reports"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mode_change_applies_to_the_next_poll() {
+        let (api, clock, mut c) = setup(1, PollingMode::Standard);
+        read(&mut c, Duration::ZERO).unwrap().unwrap();
+        c.mode_override = Some(PollingMode::Maximum);
+        api.press(
+            1,
+            Gamepad {
+                buttons: bits::B,
+                ..Default::default()
+            },
+        );
+        let t = clock.get();
+        read(&mut c, Duration::from_millis(5)).unwrap().unwrap();
+        assert_eq!(clock.get() - t, MAXIMUM_INTERVAL, "not the old 1 ms");
     }
 
     #[test]

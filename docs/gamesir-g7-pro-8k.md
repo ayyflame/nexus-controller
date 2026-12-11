@@ -59,6 +59,19 @@ Elsewhere NEXUS still shows the slot ViGEmBus reports, and that can't be confirm
 
 Not yet known: whether x64 Windows 11 PCs, or other Windows builds, show the same mismatch. GitHub's x64 Windows machines are Windows Server, which has no Xbox 360 driver, so XInput can't see a virtual controller there at all. The record test (`vigem_player_index.rs`, below) prints both numbers for several plug orders on any machine it runs on. GS17 records it on your PC.
 
+### Telling NEXUS's controller from a physical Xbox 360 pad
+
+NEXUS's virtual controller and a wired Xbox 360 pad both report 045E:028E. What each source can tell apart:
+
+| Source | Available per | Distinguishes virtual from physical? |
+|---|---|---|
+| `XInputGetCapabilitiesEx` (ordinal 108): vendor, product, revision, two undocumented fields | XInput slot | No. ViGEmBus copies the Microsoft pad's descriptor; the stand-in reported revision 0x0114, the value Microsoft's wired pad is generally reported to use (not measured on a physical pad here). The two undocumented fields aren't read or relied on |
+| ViGEmBus's player index | NEXUS's own virtual pad | Not reliably: it is the player LED, and was 0 for every pad on Windows 11 ARM64 |
+| Windows' device tree (PnP): a ViGEmBus pad is a child of the ViGEmBus bus device (`ROOT\SYSTEM\…`), a physical pad of a USB host controller | Device node | Yes, reliably; NEXUS already uses it for HID controllers (DualSense/DualShock 4 virtual-device check) |
+| A link from an XInput slot to its device node | — | None documented. The Xbox driver's own interface could be asked for its LED state, but that is the same LED information shown to be unreliable above |
+
+So there is no reliable way to know which 045E:028E *slot* is NEXUS's own, and NEXUS doesn't guess. It needs none for safety: no 045E:028E slot is ever read, physical or virtual, so no exclusion rule depends on telling them apart. What remains is display. *Settings › Devices* says "reported as NEXUS's own virtual controller" rather than claiming it. The player number shown for NEXUS's controller, and the slot the Output Check reads, may belong to a physical Xbox 360 pad when one is connected and ViGEmBus's index is wrong.
+
 ## Double input in games
 
 The GameSir is a normal Xbox controller to Windows, so **games can read it directly** as well as NEXUS's virtual controller: one press may count twice (once unprocessed, once processed), and NEXUS's virtual controller is usually player 2. *Performance* shows a finding about this.
@@ -69,7 +82,9 @@ There is no setting inside NEXUS that hides the GameSir from games. HidHide hide
 
 XInput has no notification for new input, so NEXUS polls: it calls `XInputGetState(Ex)` for the controller's slot, compares the result with the previous one, and passes on **every change** (no smoothing, no merging, nothing dropped between two polls that NEXUS saw). Unchanged state is repeated to the engine every 4 ms, so the engine's silent-controller fail-safe works as with a DualSense.
 
-Waits use a Windows high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, Windows 10 1803+), falling back to a normal timer and then `Sleep`. **There is no busy-waiting and no change to process or thread priority.**
+**One poll per interval, however the input changes.** A poll never starts sooner than one interval after the previous poll began, including across reads: the reader thread asks for the next report straight after processing one, and a poll that is already due (the thread was busy for longer than the interval) is made at once, so pacing adds no delay beyond the interval itself. Until December 2026, the read polled immediately whenever it was asked, and waited only between unchanged polls. While the input kept changing, that polled as fast as the reader could loop, whatever the mode: a busy loop (Standard reached 8,370 polls/s at 22 % CPU on the Windows stand-in test; 3.7 million polls/s at 99 % CPU in the local harness below). The device manager's skip of stale reports, which reads with a zero timeout up to 512 times, now gets nothing back until the next poll is due, instead of making a burst of polls.
+
+Waits use a Windows high-resolution waitable timer (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, Windows 10 1803+), falling back to a normal timer and then `Sleep`, and never last less than 50 µs, so a slow call can't turn the loop into a spin. **There is no busy-waiting and no change to process priority.** The reader thread runs one step above normal priority (`THREAD_PRIORITY_ABOVE_NORMAL`), as the device manager does for every controller's reader thread; the GameSir's isn't raised further.
 
 *Settings › Devices › GameSir controllers (XInput) › Polling*:
 
@@ -103,7 +118,8 @@ The requested interval is a request. Windows timers usually wake no more often t
 | Parsing one XInput report | ~50 ns median | same |
 | Whole engine handler per report (processing, macros, virtual output call to a test backend) | ~0.75 µs median | same |
 | Heap allocations per poll and per report, steady state | 0 (tested at the 8 kHz worst case, statistics publishing included) | `hotpath_tests::xinput` (always runs) |
-| Real XInput call cost, achieved polling rate per mode, timer lateness, CPU | **not measured yet** | Stand-in test on Windows (below) and GS12–GS14 |
+| Polls per second and reader CPU, before and after per-interval pacing (stand-in API whose state changes on every call, at a real 8 kHz, or never; `SleepPacer`; Linux, 4 cores) | Before: 3.7 million polls/s and 99 % CPU in every mode when the state changed on every call; Standard 1,887/s with 8 kHz input and 1,242/s idle. After: never above one poll per interval (Standard 898/s at 2.3 % CPU; Maximum 5,284/s at 7.9 %, limited by Linux sleep granularity), with the same number of changes seen per second as before | `cargo test --release -p nexus-xinput --test polling_load -- --ignored --nocapture --test-threads=1` |
+| Real XInput call cost, achieved polling rate per mode, timer lateness, CPU on Windows | Stand-in on GitHub's Windows 11 ARM64 machine, before pacing (run 48821734426): XInput call ~10–20 µs median; rates were set by the test changing the input before every read, not by the mode. After pacing: **not measured on Windows yet** | Stand-in test (below) and GS12–GS14 |
 
 ## Configuration
 
@@ -131,7 +147,7 @@ Nothing in the shared engine assumes a PlayStation controller for the GameSir: i
 
 ## Tests
 
-- `cargo test -p nexus-xinput`: report encoding (every button, all trigger steps, axis extremes and round trip), d-pad, polling modes and scheduler, statistics, slot classification, exclusion, identity changes, errors, disconnect, keep-alive.
+- `cargo test -p nexus-xinput`: report encoding (every button, all trigger steps, axis extremes and round trip), d-pad, polling modes and scheduler, statistics, slot classification, exclusion, identity changes, errors, disconnect, keep-alive, and pacing on a fake clock: one poll per interval with the input changing on every poll and with an 8 kHz controller in every mode, no poll burst from zero-timeout reads, an overdue poll made at once, idle keep-alives without extra polls, mode changes applied on the next poll, no wait shorter than 50 µs.
 - `cargo test -p nexus-engine xinput_tests`: a scripted GameSir through the whole engine into a recording virtual Xbox 360 controller: recognition, exact pass-through of every control and edge value, neutral frame on disconnect, reconnect without restart, never reading NEXUS's own virtual controller (identity and slot layers), a slot taken by NEXUS's own controller while open, a wrong ViGEmBus player index that names the GameSir's slot (one GameSir, two GameSirs, disconnect and reconnect, the Output Check), two GameSirs, macros, remapping, a DualSense beside a GameSir, statistics.
 - `cargo test -p nexus-engine hotpath_tests::xinput`: no heap allocation per poll and per report.
 - Frontend: `npm test` (`gamesir.test.ts`, `xinput.test.ts` and additions to existing tests).

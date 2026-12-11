@@ -40,7 +40,8 @@ const hex4 = (n: number) => n.toString(16).toUpperCase().padStart(4, "0");
 export function slotText(use: XInputSlotUse): { text: string; tone: "good" | "neutral" | "warn" } {
   switch (use.kind) {
     case "empty": return { text: "Empty", tone: "neutral" };
-    case "nexusVirtual": return { text: "NEXUS's own virtual Xbox 360 controller (never read)", tone: "neutral" };
+    // XInput can't tell NEXUS's virtual controller from a physical Xbox 360 pad (both 045E:028E): say what is known.
+    case "nexusVirtual": return { text: "Xbox 360 controller, reported as NEXUS's own virtual controller (never read)", tone: "neutral" };
     case "unidentified": return { text: "A controller Windows didn't identify (not read)", tone: "warn" };
     case "notSupported": return { text: `Another controller, ${hex4(use.vendorId)}:${hex4(use.productId)} (not read)`, tone: "neutral" };
     case "used": return {
