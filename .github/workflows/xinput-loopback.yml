@@ -70,9 +70,36 @@ jobs:
       # polling rate this Windows achieves per mode, that NEXUS never lists
       # an 045E:028E pad (what its own virtual controller reports), and that
       # ViGEmBus's player index, right or wrong, never blocks the stand-in.
-      - name: Read a stand-in GameSir through NEXUS's XInput backend
+      # Delivery isolation around the stand-in: the same ViGEmBus-only check
+      # (a standard 045E:028E virtual controller, a known sequence of states,
+      # each read back through XInput) right before and right after it. Both
+      # test binaries are built first so nothing else runs in between.
+      - name: Build the delivery check and the stand-in test
         if: success() || failure()
+        run: |
+          cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check --no-run
+          cargo test --release -p nexus-xinput --locked --test vigem_stand_in --no-run
+
+      - name: ViGEmBus delivery check before the GameSir stand-in
+        id: precheck
+        if: success() || failure()
+        env:
+          NEXUS_DELIVERY_LABEL: before-stand-in
+        run: cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check -- --ignored --nocapture --test-threads=1
+
+      # Runs only if ViGEmBus was delivering just before (otherwise its
+      # result would say nothing about the stand-in).
+      - name: Read a stand-in GameSir through NEXUS's XInput backend
+        id: standin
+        if: (success() || failure()) && steps.precheck.outcome == 'success'
         run: cargo test --release -p nexus-xinput --locked --test vigem_stand_in -- --ignored --nocapture --test-threads=1
+
+      - name: ViGEmBus delivery check after the GameSir stand-in
+        id: postcheck
+        if: (success() || failure()) && steps.precheck.outcome == 'success'
+        env:
+          NEXUS_DELIVERY_LABEL: after-stand-in
+        run: cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check -- --ignored --nocapture --test-threads=1
 
       # Virtual DualShock 4 (same driver): appears once as 054C:05C4, is
       # classified as virtual from the real PnP tree (so NEXUS never reads its
@@ -114,3 +141,23 @@ jobs:
       - name: Record ViGEmBus player index against the XInput slot
         if: success() || failure()
         run: cargo test --release -p nexus-xinput --locked --test vigem_player_index -- --ignored --nocapture --test-threads=1
+
+      # Reads the three outcomes above; changes no result.
+      - name: Delivery verdict around the GameSir stand-in
+        if: always()
+        shell: bash
+        env:
+          PRE: ${{ steps.precheck.outcome }}
+          STANDIN: ${{ steps.standin.outcome }}
+          POST: ${{ steps.postcheck.outcome }}
+        run: |
+          echo "pre-check: $PRE; stand-in: $STANDIN; post-check: $POST"
+          if [ "$PRE" != "success" ]; then
+            echo "::error::ViGEmBus was not delivering updates to XInput before the GameSir stand-in ran (runner/driver delivery failure; no NEXUS code involved). The stand-in was not run."
+          elif [ "$STANDIN" = "success" ] && [ "$POST" = "success" ]; then
+            echo "Delivery worked before and after the stand-in, and the stand-in passed."
+          elif [ "$STANDIN" != "success" ] && [ "$POST" = "success" ]; then
+            echo "::error::The stand-in failed while ViGEmBus delivered before and after it: a stand-in test failure, not a delivery failure."
+          elif [ "$POST" != "success" ]; then
+            echo "::error::ViGEmBus delivered before the stand-in but not after it (stand-in: $STANDIN): delivery stopped during the stand-in step."
+          fi
