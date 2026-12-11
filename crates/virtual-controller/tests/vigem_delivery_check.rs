@@ -5,15 +5,14 @@
 //! NEXUS's own output uses), a known sequence of states sent through
 //! ViGEmBus, each read back through `XInputGetState`, the API games use.
 //!
-//! Each state is sent once and then, if XInput doesn't show it yet, sent
-//! again every 4 ms for up to 250 ms (ViGEmBus drops an update if Windows'
-//! Xbox driver isn't waiting for one at that instant; NEXUS's output re-sends
-//! the same way). Recorded per state: arrived after the first send, arrived
-//! only after re-sending, or never arrived. **Every state must arrive.**
+//! The sequence, re-sends and recording are in `support/delivery.rs`,
+//! shared with the identity comparison (`nexus-xinput`'s
+//! `vigem_identity_compare.rs`). **Every state must arrive.**
 //!
-//! The loopback workflow runs it right before and right after the GameSir
-//! stand-in step (label in `NEXUS_DELIVERY_LABEL`), to tell a runner or
-//! driver that has stopped delivering from a failure in the stand-in test.
+//! The loopback workflow runs it at the start, between the identity
+//! comparison runs, and right before and right after the GameSir stand-in
+//! step (label in `NEXUS_DELIVERY_LABEL`), to tell a runner or driver that
+//! has stopped delivering from a failure in a test.
 //!
 //! The virtual controller is unplugged before any assertion, and again by
 //! its destructor if anything panics earlier. Needs Windows with ViGEmBus,
@@ -24,16 +23,12 @@
 //! ```
 #![cfg(windows)]
 
+#[path = "support/delivery.rs"]
+mod delivery;
+
 use nexus_virtual_controller::xinput::{read_slot, XInputPad};
 use std::time::{Duration, Instant};
 use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
-
-/// States in the sequence.
-const STATES: u16 = 64;
-/// How long one state may take to show up (with re-sends).
-const PER_STATE: Duration = Duration::from_millis(250);
-/// Re-send spacing while a state hasn't shown up.
-const RESEND_EVERY: Duration = Duration::from_millis(4);
 
 fn label() -> String {
     std::env::var("NEXUS_DELIVERY_LABEL").unwrap_or_else(|_| "manual".into())
@@ -43,20 +38,6 @@ fn connected() -> Vec<u32> {
     (0..4)
         .filter(|s| matches!(read_slot(*s), Ok(Some(_))))
         .collect()
-}
-
-/// State `i` of the sequence: every field differs from the neighbours, and
-/// none is the neutral state the controller starts in.
-fn state(i: u16) -> XInputPad {
-    XInputPad {
-        buttons: if i.is_multiple_of(2) { 0x1000 } else { 0x2000 }, // A, B
-        left_trigger: (i % 250) as u8 + 1,
-        right_trigger: 250 - (i % 250) as u8,
-        thumb_lx: (i as i16 + 1) * 400,
-        thumb_ly: -(i as i16 + 1) * 300,
-        thumb_rx: (i as i16) * 7,
-        thumb_ry: 1000,
-    }
 }
 
 fn gamepad(p: XInputPad) -> XGamepad {
@@ -69,15 +50,6 @@ fn gamepad(p: XInputPad) -> XGamepad {
         thumb_rx: p.thumb_rx,
         thumb_ry: p.thumb_ry,
     }
-}
-
-#[derive(Debug, Default)]
-struct Tally {
-    first_send: u32,
-    after_resend: u32,
-    missed: u32,
-    resends: u32,
-    latencies_us: Vec<u64>,
 }
 
 #[test]
@@ -107,39 +79,9 @@ fn vigem_delivers_a_known_sequence_to_xinput() {
     };
     println!("DELIVERY {label}: virtual 045E:028E controller in XInput slot {slot}");
 
-    let mut t = Tally::default();
-    let started = Instant::now();
-    for i in 0..STATES {
-        let want = state(i);
-        let sent = Instant::now();
-        pad.update(&gamepad(want))
-            .expect("ViGEmBus rejected an update");
-        let mut last_send = sent;
-        let arrived = loop {
-            if read_slot(slot).ok().flatten() == Some(want) {
-                break Some(sent.elapsed());
-            }
-            if sent.elapsed() >= PER_STATE {
-                break None;
-            }
-            if last_send.elapsed() >= RESEND_EVERY {
-                let _ = pad.update(&gamepad(want));
-                t.resends += 1;
-                last_send = Instant::now();
-            }
-            std::thread::sleep(Duration::from_micros(500));
-        };
-        match arrived {
-            // Shown before any re-send was needed.
-            Some(_) if last_send == sent => t.first_send += 1,
-            Some(_) => t.after_resend += 1,
-            None => t.missed += 1,
-        }
-        if let Some(d) = arrived {
-            t.latencies_us.push(d.as_micros() as u64);
-        }
-    }
-    let took = started.elapsed();
+    let t = delivery::run(&mut |g| pad.update(g).is_ok(), &mut || {
+        read_slot(slot).ok().flatten().map(gamepad)
+    });
 
     // Clean up before asserting anything.
     let _ = pad.update(&XGamepad::default());
@@ -156,34 +98,18 @@ fn vigem_delivers_a_known_sequence_to_xinput() {
         std::thread::sleep(Duration::from_millis(20));
     };
 
-    t.latencies_us.sort_unstable();
-    let pct = |n: u32| 100.0 * f64::from(n) / f64::from(STATES);
-    let arrived = t.first_send + t.after_resend;
-    println!(
-        "DELIVERY {label}: sent {STATES} states in {:.0} ms; arrived {arrived} ({:.1} %): {} after the first send, {} only after re-sending ({} re-sends); never arrived {} ({:.1} %)",
-        took.as_secs_f64() * 1e3,
-        pct(arrived),
-        t.first_send,
-        t.after_resend,
-        t.resends,
-        t.missed,
-        pct(t.missed),
-    );
-    if !t.latencies_us.is_empty() {
-        let l = &t.latencies_us;
-        println!(
-            "DELIVERY {label}: send -> XInput p50 {} us, max {} us",
-            l[l.len() / 2],
-            l[l.len() - 1]
-        );
-    }
+    t.report(&label);
     println!("DELIVERY {label}: unplugged {unplugged}, gone from XInput {removed}");
 
     assert_eq!(
-        t.missed, 0,
-        "DELIVERY {label}: ViGEmBus did not deliver {} of {STATES} states to XInput, even with re-sends for {PER_STATE:?}: \
+        t.missed,
+        0,
+        "DELIVERY {label}: ViGEmBus did not deliver {} of {} states to XInput, even with re-sends for {:?} ({}): \
          this runner's ViGEmBus/Xbox driver is not delivering updates (no NEXUS code involved)",
-        t.missed
+        t.missed,
+        delivery::STATES,
+        delivery::PER_STATE,
+        t.class(),
     );
     assert!(
         removed,

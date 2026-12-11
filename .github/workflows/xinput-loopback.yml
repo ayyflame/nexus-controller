@@ -28,6 +28,9 @@ jobs:
         os: [windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # Every delivery check and comparison run appends here (see the verdict step).
+    env:
+      NEXUS_DELIVERY_LOG: ${{ github.workspace }}/nexus-delivery.tsv
     steps:
       - uses: actions/checkout@v4
 
@@ -70,19 +73,65 @@ jobs:
       # polling rate this Windows achieves per mode, that NEXUS never lists
       # an 045E:028E pad (what its own virtual controller reports), and that
       # ViGEmBus's player index, right or wrong, never blocks the stand-in.
-      # Delivery isolation around the stand-in: the same ViGEmBus-only check
-      # (a standard 045E:028E virtual controller, a known sequence of states,
-      # each read back through XInput) right before and right after it. Both
-      # test binaries are built first so nothing else runs in between.
-      - name: Build the delivery check and the stand-in test
+      #
+      # Delivery isolation (experiment, test code only): ViGEmBus delivery to
+      # XInput has been seen to degrade during the stand-in step. Before the
+      # stand-in, the same polling workload runs twice with the same code,
+      # once polling a 3537:1022 pad (the stand-in's identity) and once a
+      # standard 045E:028E pad, with a 64-state delivery check after every
+      # polling mode (vigem_identity_compare.rs). Which identity goes first
+      # alternates by attempt (odd: GameSir first). A fresh-pad delivery
+      # check (vigem_delivery_check.rs) runs at the start, after each
+      # comparison run, and after the stand-in. Every check appends to
+      # NEXUS_DELIVERY_LOG for the verdict step at the end. All test
+      # binaries are built first so nothing else runs in between.
+      - name: Build the delivery checks, the identity comparison and the stand-in test
         if: success() || failure()
         run: |
           cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check --no-run
+          cargo test --release -p nexus-xinput --locked --test vigem_identity_compare --no-run
           cargo test --release -p nexus-xinput --locked --test vigem_stand_in --no-run
 
-      - name: ViGEmBus delivery check before the GameSir stand-in
+      - name: ViGEmBus delivery check at the start
         id: precheck
         if: success() || failure()
+        env:
+          NEXUS_DELIVERY_LABEL: start
+        run: cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check -- --ignored --nocapture --test-threads=1
+
+      - name: Order of the identity comparison (alternates by attempt)
+        id: order
+        if: success() || failure()
+        shell: bash
+        run: |
+          if (( GITHUB_RUN_ATTEMPT % 2 == 1 )); then first=gamesir; second=xbox360; else first=xbox360; second=gamesir; fi
+          echo "first=$first" >> "$GITHUB_OUTPUT"
+          echo "second=$second" >> "$GITHUB_OUTPUT"
+          echo "attempt $GITHUB_RUN_ATTEMPT: $first first, then $second"
+
+      # The whole sequence runs only if ViGEmBus was delivering at the start.
+      - name: Identity comparison 1 of 2 (${{ steps.order.outputs.first }})
+        id: compare1
+        if: (success() || failure()) && steps.precheck.outcome == 'success'
+        run: cargo test --release -p nexus-xinput --locked --test vigem_identity_compare -- --ignored --nocapture --test-threads=1 --exact identity_${{ steps.order.outputs.first }}
+
+      - name: ViGEmBus delivery check after comparison 1
+        id: check1
+        if: (success() || failure()) && steps.precheck.outcome == 'success'
+        env:
+          NEXUS_DELIVERY_LABEL: after-${{ steps.order.outputs.first }}-run
+        run: cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check -- --ignored --nocapture --test-threads=1
+
+      # Runs whatever check 1 found: its own first check records the state
+      # delivery was in when it started.
+      - name: Identity comparison 2 of 2 (${{ steps.order.outputs.second }})
+        id: compare2
+        if: (success() || failure()) && steps.precheck.outcome == 'success'
+        run: cargo test --release -p nexus-xinput --locked --test vigem_identity_compare -- --ignored --nocapture --test-threads=1 --exact identity_${{ steps.order.outputs.second }}
+
+      - name: ViGEmBus delivery check after comparison 2, before the GameSir stand-in
+        id: standinpre
+        if: (success() || failure()) && steps.precheck.outcome == 'success'
         env:
           NEXUS_DELIVERY_LABEL: before-stand-in
         run: cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check -- --ignored --nocapture --test-threads=1
@@ -91,12 +140,12 @@ jobs:
       # result would say nothing about the stand-in).
       - name: Read a stand-in GameSir through NEXUS's XInput backend
         id: standin
-        if: (success() || failure()) && steps.precheck.outcome == 'success'
+        if: (success() || failure()) && steps.standinpre.outcome == 'success'
         run: cargo test --release -p nexus-xinput --locked --test vigem_stand_in -- --ignored --nocapture --test-threads=1
 
       - name: ViGEmBus delivery check after the GameSir stand-in
         id: postcheck
-        if: (success() || failure()) && steps.precheck.outcome == 'success'
+        if: (success() || failure()) && (steps.standin.outcome == 'success' || steps.standin.outcome == 'failure')
         env:
           NEXUS_DELIVERY_LABEL: after-stand-in
         run: cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check -- --ignored --nocapture --test-threads=1
@@ -142,22 +191,70 @@ jobs:
         if: success() || failure()
         run: cargo test --release -p nexus-xinput --locked --test vigem_player_index -- --ignored --nocapture --test-threads=1
 
-      # Reads the three outcomes above; changes no result.
-      - name: Delivery verdict around the GameSir stand-in
+      # Reads the delivery log and the outcomes above; changes no result.
+      # Each check is healthy (nothing lost), partial (some states lost) or a
+      # total failure (none arrived).
+      - name: Delivery verdict
         if: always()
         shell: bash
         env:
+          FIRST: ${{ steps.order.outputs.first }}
+          SECOND: ${{ steps.order.outputs.second }}
           PRE: ${{ steps.precheck.outcome }}
+          COMPARE1: ${{ steps.compare1.outcome }}
+          CHECK1: ${{ steps.check1.outcome }}
+          COMPARE2: ${{ steps.compare2.outcome }}
+          STANDINPRE: ${{ steps.standinpre.outcome }}
           STANDIN: ${{ steps.standin.outcome }}
           POST: ${{ steps.postcheck.outcome }}
         run: |
-          echo "pre-check: $PRE; stand-in: $STANDIN; post-check: $POST"
-          if [ "$PRE" != "success" ]; then
-            echo "::error::ViGEmBus was not delivering updates to XInput before the GameSir stand-in ran (runner/driver delivery failure; no NEXUS code involved). The stand-in was not run."
-          elif [ "$STANDIN" = "success" ] && [ "$POST" = "success" ]; then
-            echo "Delivery worked before and after the stand-in, and the stand-in passed."
-          elif [ "$STANDIN" != "success" ] && [ "$POST" = "success" ]; then
-            echo "::error::The stand-in failed while ViGEmBus delivered before and after it: a stand-in test failure, not a delivery failure."
-          elif [ "$POST" != "success" ]; then
-            echo "::error::ViGEmBus delivered before the stand-in but not after it (stand-in: $STANDIN): delivery stopped during the stand-in step."
+          log=nexus-delivery.tsv
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "attempt $GITHUB_RUN_ATTEMPT: $FIRST first, then $SECOND"
+          echo "steps: start $PRE; comparison 1 ($FIRST) $COMPARE1; check $CHECK1; comparison 2 ($SECOND) $COMPARE2; before stand-in $STANDINPRE; stand-in $STANDIN; after stand-in $POST"
+          if [ ! -s "$log" ]; then
+            echo "::error::No delivery results were recorded ($log is missing or empty)."
+            exit 0
+          fi
+          {
+            echo "### ViGEmBus -> XInput delivery checks (64 states each, in order)"
+            echo
+            echo "| check | first send | after re-send | never | delivered % | re-sends | p50 us | max us | result |"
+            echo "|---|---|---|---|---|---|---|---|---|"
+            awk -F'\t' '$1=="delivery"{printf "| %s | %s | %s | %s | %.1f | %s | %s | %s | %s |\n",$2,$4,$5,$6,100*($4+$5)/$3,$7,$8,$9,$10}' "$log"
+            echo
+            echo "### Identity comparison: polling workload per mode (2.6 s each)"
+            echo
+            echo "| identity | mode | updates sent | reports read | changes seen | polls/s | changes/s (NEXUS) | reader CPU % |"
+            echo "|---|---|---|---|---|---|---|---|"
+            awk -F'\t' '$1=="mode"{printf "| %s | %s | %s | %s | %s | %s | %s | %s |\n",$2,$3,$4,$5,$6,$7,$8,$9}' "$log"
+          } | tee -a "$summary"
+          awk -F'\t' '
+            $1=="delivery" && $10=="partial" {printf "::error::%s: partial degradation: %d of %d states delivered, %d never arrived (%s re-sends, max %s us)\n",$2,$4+$5,$3,$6,$7,$9}
+            $1=="delivery" && $10=="total-failure" {printf "::error::%s: total delivery failure: none of %d states arrived\n",$2,$3}
+          ' "$log"
+          for tag in 3537:1022 045E:028E; do
+            n=$(awk -F'\t' -v t="$tag/" '$1=="delivery" && index($2,t)==1' "$log" | wc -l)
+            bad=$(awk -F'\t' -v t="$tag/" '$1=="delivery" && index($2,t)==1 && $10!="healthy"{print $2" ("$10")"; exit}' "$log")
+            if [ "$n" -eq 0 ]; then echo "$tag: no comparison checks recorded"
+            elif [ -z "$bad" ]; then echo "$tag: delivery healthy in all $n comparison checks"
+            else echo "::warning::$tag: delivery first degraded at $bad ($n checks recorded)"; fi
+          done
+          cls() { awk -F'\t' -v l="$1" '$1=="delivery" && $2==l{c=$10} END{print (c=="" ? "not run" : c)}' "$log"; }
+          START=$(cls start); BEFORE=$(cls before-stand-in); AFTER=$(cls after-stand-in)
+          echo "fresh-pad checks: start $START; before stand-in $BEFORE; after stand-in $AFTER"
+          if [ "$START" != "healthy" ]; then
+            echo "::error::ViGEmBus was not delivering at the start ($START; runner/driver delivery failure, no NEXUS code involved). Nothing else in the sequence was run."
+          elif [ "$BEFORE" != "healthy" ]; then
+            echo "::error::Delivery was $BEFORE after the identity comparison, so the GameSir stand-in was not run."
+          elif [ "$STANDIN" = "success" ] && [ "$AFTER" = "healthy" ]; then
+            echo "Delivery was healthy before and after the stand-in, and the stand-in passed."
+          elif [ "$AFTER" = "healthy" ]; then
+            echo "::error::The stand-in $STANDIN while delivery was healthy before and after it: a stand-in test failure, not a delivery failure."
+          elif [ "$AFTER" = "partial" ]; then
+            echo "::error::Delivery was healthy before the stand-in and partially degraded after it (stand-in: $STANDIN)."
+          elif [ "$AFTER" = "total-failure" ]; then
+            echo "::error::Delivery was healthy before the stand-in and failed completely after it (stand-in: $STANDIN)."
+          else
+            echo "::error::No delivery result after the stand-in ($AFTER; stand-in: $STANDIN)."
           fi
