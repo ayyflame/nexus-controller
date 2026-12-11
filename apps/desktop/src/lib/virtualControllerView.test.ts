@@ -189,3 +189,14 @@ test("a virtual DualShock 4 has no XInput slot and names its USB ID", () => {
   // No virtual controller: no device line at all.
   assert.equal(technicalFacts(device(), status()).some((f) => f.label.startsWith("Virtual device")), false);
 });
+
+test("a player slot that XInput contradicts reads unknown, with the reported number named as ViGEmBus's", () => {
+  const d = device({
+    output: { requested: "xbox360", active: "xbox360", backend: "v", backendStatus: { state: "ready", version: null }, lastError: null, playerIndex: null, retrying: false },
+    outputSlotConflict: 0,
+  });
+  const facts = technicalFacts(d, status());
+  const slot = facts.find((f) => f.label.startsWith("Player slot"))!.value;
+  assert.match(slot, /^Unknown: ViGEmBus reported player 1/);
+  assert.match(slot, /different controller/);
+});

@@ -65,7 +65,10 @@ export interface OutputStatus {
   backend: string;
   backendStatus: BackendStatus;
   lastError: string | null;
-  /** XInput player slot of the virtual controller (0 = player 1), if known. */
+  /**
+   * Player slot of the virtual controller (0 = player 1) as ViGEmBus reports it: the player light Windows' Xbox driver lit,
+   * not a slot XInput confirms. Null if not reported, or if XInput contradicts it (see DeviceSnapshot.outputSlotConflict).
+   */
   playerIndex: number | null;
   /** The virtual controller failed and NEXUS is creating it again. */
   retrying: boolean;
@@ -103,6 +106,11 @@ export interface DeviceSnapshot {
   parseErrors: number;
   lastParseError: string | null;
   output: OutputStatus;
+  /**
+   * The player slot ViGEmBus reported for the virtual controller when XInput shows a different controller in that slot: the
+   * report is wrong and output.playerIndex is null, so which player games see is unknown.
+   */
+  outputSlotConflict?: number | null;
   /** XInput (GameSir) controllers only: polling measurements, every 0.5 s. */
   xinputPolling?: XInputPollDiagnostics | null;
 }
@@ -167,7 +175,7 @@ export interface XInputStatus {
   slots: XInputSlotOverview[];
   /** Slots ViGEmBus reports for NEXUS's own virtual controllers (bit per slot). Derived from the player LED, so it can be wrong. */
   virtualSlotMask: number;
-  /** Reported virtual slots where XInput identifies a GameSir instead (bit per slot): the report is ignored there. */
+  /** Reported virtual slots where XInput identifies a controller that can't be NEXUS's (a GameSir, or any ID but 045E:028E), bit per slot. */
   indexConflictMask: number;
 }
 

@@ -150,7 +150,9 @@ export function technicalFacts(device: DeviceSnapshot | null, status: EngineStat
     label: "Player slot (XInput)", source: "reported",
     value: !out?.active ? "No virtual controller"
       : out.active === "dualShock4" ? "None (a DualShock 4 isn't an XInput controller)"
-      : out.playerIndex === null ? "Not reported yet" : `Player ${out.playerIndex + 1}`,
+      : device?.outputSlotConflict != null
+        ? `Unknown: ViGEmBus reported player ${device.outputSlotConflict + 1}, but XInput shows a different controller there`
+        : out.playerIndex === null ? "Not reported yet" : `Player ${out.playerIndex + 1}`,
   });
   if (out?.active && out.active !== "disabled") {
     facts.push({ label: "Virtual device (USB ID)", source: "reported", value: VIRTUAL_DEVICE[out.active] });

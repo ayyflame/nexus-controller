@@ -370,6 +370,13 @@ fn nexus_never_reads_its_own_virtual_xbox_controller() {
     });
     assert_eq!(s.devices.len(), 1, "only the physical GameSir: {s:#?}");
     assert_eq!(s.xinput.index_conflict_mask, 0, "the report was right");
+    let d = gamesir(&s).unwrap();
+    assert_eq!(
+        d.output.player_index,
+        Some(1),
+        "an uncontradicted report is shown"
+    );
+    assert_eq!(d.output_slot_conflict, None);
     assert_eq!(
         r.out
             .all()
@@ -437,7 +444,13 @@ fn a_wrong_player_index_never_blocks_the_gamesir() {
             && matches!(s.xinput.slots[0].status, SlotUse::Used { .. })
             && matches!(s.xinput.slots[1].status, SlotUse::NotSupported { .. })
     });
-    assert!(gamesir(&s).is_some());
+    // The published status doesn't call the wrong report the player slot.
+    let d = gamesir(&s).unwrap();
+    assert_eq!(
+        d.output.player_index, None,
+        "the reported slot is the GameSir's"
+    );
+    assert_eq!(d.output_slot_conflict, Some(0));
     let connects = |o: &[Out]| o.iter().filter(|x| matches!(x, Out::Connect(_))).count();
     assert_eq!(connects(&r.out.all()), 1, "never dropped and reconnected");
     assert!(!r.out.all().iter().any(|o| matches!(o, Out::Disconnect(_))));
@@ -461,6 +474,39 @@ fn a_wrong_player_index_never_blocks_the_gamesir() {
     });
     input_flows(&r, 0);
     assert_eq!(connects(&r.out.all()), 2);
+}
+
+#[test]
+fn a_wrong_player_index_naming_another_pads_slot_is_shown_as_unknown() {
+    // ViGEmBus reports player 1 for NEXUS's virtual controller (in slot 1),
+    // but slot 0 holds an Xbox Series pad: the report is wrong and the
+    // player slot is published as unknown. The GameSir in slot 2 is read.
+    let r = rig(gamesir_in(2), Some(0));
+    r.api.plug(0, 0x045E, 0x0B12);
+    wait_status(&r.engine, "connection", |s| gamesir(s).is_some());
+    r.out
+        .wait("virtual Xbox 360", |o| o.contains(&Out::Connect(1)));
+    r.api.plug(1, 0x045E, 0x028E);
+    let s = wait_status(&r.engine, "conflict shown", |s| {
+        s.xinput.index_conflict_mask == 0b0001
+            && s.xinput.slots.len() == 4
+            && s.xinput.slots[0].status
+                == SlotUse::NotSupported {
+                    vendor_id: 0x045E,
+                    product_id: 0x0B12,
+                }
+    });
+    let d = gamesir(&s).unwrap();
+    assert_eq!(
+        (d.output.player_index, d.output_slot_conflict),
+        (None, Some(0))
+    );
+    assert_eq!(
+        crate::output_check::check_output(&s, |_| unreachable!("must not read slot 0")),
+        crate::output_check::OutputCheck::SlotConflict { slot: 0 }
+    );
+    pass_through(&r.engine);
+    input_flows(&r, 2);
 }
 
 #[test]

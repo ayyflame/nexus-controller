@@ -110,3 +110,10 @@ test("DualShock 4 output counts as turned on, and games-step advice fits a DualS
   assert.equal(step(refused, "games").state, "problem");
   assert.match(step(refused, "games").detail, /Use Xbox 360 output/);
 });
+
+test("games: a contradicted player slot is not called player 1 and does not block", () => {
+  const s = step(all({ device: device({ output: { active: "xbox360", playerIndex: null, retrying: false, lastError: null }, outputSlotConflict: 0 }) }), "games");
+  assert.equal(s.state, "done");
+  assert.match(s.detail, /Player slot unknown/);
+  assert.doesNotMatch(s.detail, /as player 1/);
+});

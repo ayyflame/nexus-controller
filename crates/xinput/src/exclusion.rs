@@ -65,6 +65,17 @@ impl VirtualSlots {
     }
 }
 
+/// The USB ID every NEXUS virtual Xbox 360 controller reports through
+/// XInput (ViGEmBus's Xbox 360 target, Microsoft's wired Xbox 360 pad).
+pub const NEXUS_VIRTUAL_ID: (u16, u16) = (0x045E, 0x028E);
+
+/// Whether a slot with this XInput identity could hold one of NEXUS's own
+/// virtual controllers: it reports [`NEXUS_VIRTUAL_ID`], or Windows doesn't
+/// say (unknown counts as "could", fail safe).
+pub fn could_be_nexus_virtual(identity: Option<&SlotIdentity>) -> bool {
+    identity.is_none_or(|i| (i.vendor_id, i.product_id) == NEXUS_VIRTUAL_ID)
+}
+
 /// Whether a slot flagged as one of NEXUS's own virtual controllers should
 /// be treated as one, given the identity XInput reports for it now: yes,
 /// unless XInput identifies a supported controller (GameSir) there, which
@@ -93,8 +104,9 @@ pub fn mask_of(slots: impl IntoIterator<Item = u8>) -> u8 {
 pub enum SlotUse {
     #[default]
     Empty,
-    /// One of NEXUS's own virtual controllers: reported by the engine and
-    /// not identified by XInput as a supported controller.
+    /// One of NEXUS's own virtual controllers: reported by the engine, and
+    /// XInput reports 045E:028E (or no identity) for it. A reported slot
+    /// holding anything else is shown as what XInput identifies.
     NexusVirtual,
     /// Connected, but Windows did not report its USB identity: not used.
     Unidentified,

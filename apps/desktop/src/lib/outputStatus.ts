@@ -13,6 +13,12 @@ export interface OutputSummary {
 
 const KIND: Record<VirtualOutputKind, string> = { disabled: "Off", xbox360: "Xbox 360", dualShock4: "DualShock 4" };
 
+/** Why the player slot is unknown when ViGEmBus reported a slot that XInput shows another controller in. */
+export function slotConflictText(reported: number): string {
+  return `Player slot unknown: Windows' Xbox driver reported player ${reported + 1} for NEXUS's controller, but XInput shows a different controller ` +
+    "there, so that report is wrong. NEXUS keeps working. To see which player games get, check in a game or in Windows' Game Controllers settings.";
+}
+
 export function outputSummary(o: {
   /** The connected controller's output status; null when no controller is connected. */
   output: OutputStatus | null;
@@ -20,8 +26,13 @@ export function outputSummary(o: {
   /** The experimental-output switch; null while unknown. */
   consent: boolean | null;
   driverReady: boolean;
+  /** DeviceSnapshot.outputSlotConflict: a reported player slot that XInput contradicts. */
+  slotConflict?: number | null;
 }): OutputSummary {
   const out = o.output;
+  if (out?.active && o.slotConflict != null) {
+    return { tone: "ok", text: `${KIND[out.active]} connected`, detail: slotConflictText(o.slotConflict) };
+  }
   if (out?.active) {
     const slot = out.playerIndex ?? null;
     if (slot === null) return { tone: "ok", text: `${KIND[out.active]} connected`, detail: null };

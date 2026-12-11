@@ -24,9 +24,9 @@ pub enum OutputCheck {
     /// XInput couldn't be read (e.g. not Windows).
     Unavailable { reason: String },
     /// ViGEmBus named a player slot for the virtual controller, but XInput
-    /// identifies a GameSir in that slot: the report is wrong (it comes from
-    /// the player LED), so which slot is NEXUS's isn't known and nothing is
-    /// read.
+    /// identifies another device in that slot (a GameSir, or any ID other
+    /// than 045E:028E): the report is wrong (it comes from the player LED),
+    /// so which slot is NEXUS's isn't known and nothing is read.
     SlotConflict { slot: u8 },
     /// Windows reports no controller in the virtual controller's slot.
     Missing { slot: u8 },
@@ -51,11 +51,14 @@ pub fn check_output(
     if active != Some(VirtualOutputKind::Xbox360) {
         return OutputCheck::NotXbox { active };
     }
+    if let Some(slot) = device.output_slot_conflict {
+        return OutputCheck::SlotConflict { slot };
+    }
     let Some(slot) = device.output.player_index else {
         return OutputCheck::SlotUnknown;
     };
     if status.xinput.index_conflict(slot) {
-        // Reading that slot would compare NEXUS's output with the GameSir.
+        // Reading that slot would compare NEXUS's output with another device.
         return OutputCheck::SlotConflict { slot };
     }
     let sent = XInputPad::as_game_sees(&to_xusb(device.processed.as_ref().expect("checked above")));

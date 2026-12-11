@@ -42,7 +42,7 @@ export function VirtualControllerPage() {
   const active = device?.output.active ?? null;
   const check = windowsCheck(active);
   const driverReady = !!status && backendReady(status.outputBackendStatus);
-  const summary = outputSummary({ output: device?.output ?? null, requested, consent, driverReady });
+  const summary = outputSummary({ output: device?.output ?? null, requested, consent, driverReady, slotConflict: device?.outputSlotConflict });
   const outputError = device?.output.lastError ?? null;
   const vigem = vigemLine(status);
   const hid = hidHideLine({ hidhide: status?.drivers.hidhide, outputActive: !!active });

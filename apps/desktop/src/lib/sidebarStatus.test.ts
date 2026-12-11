@@ -35,3 +35,10 @@ test("with DualShock 4 output the sidebar names it, and the tip says who sees it
   const refused = outputLine(ds4, device({ active: null, retrying: false, lastError: "Use Xbox 360 output for this controller." }));
   assert.deepEqual([refused.label, refused.tone, refused.tip], ["DS4 output: not connected", "error", "Use Xbox 360 output for this controller."]);
 });
+
+test("a contradicted player slot: the sidebar says on, never a player number", () => {
+  const d = { output: { active: "xbox360", playerIndex: null }, outputSlotConflict: 0 } as unknown as DeviceSnapshot;
+  const l = outputLine(status(), d);
+  assert.deepEqual([l.label, l.tone], ["Xbox output: on", "ok"]);
+  assert.match(l.tip, /Player slot unknown/);
+});

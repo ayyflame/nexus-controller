@@ -63,9 +63,12 @@ impl XInputBackend {
             Err(ApiError::Failed(code)) => return (SlotUse::Error { code }, None),
         }
         let identity = self.api.identity(slot);
-        // The engine's report says this is NEXUS's own controller: believe
-        // it unless XInput identifies a GameSir here (exclusion layer 2).
-        if flagged && exclusion::flag_applies(identity.as_ref()) {
+        // The engine's report says this is NEXUS's own controller. Shown as
+        // such only if XInput's identity fits (045E:028E, or none); a
+        // GameSir there is read (exclusion layer 2), and any other device is
+        // shown as itself and not read (layer 1).
+        if flagged && exclusion::could_be_nexus_virtual(identity.as_ref()) {
+            debug_assert!(exclusion::flag_applies(identity.as_ref()));
             return (SlotUse::NexusVirtual, None);
         }
         let Some(id) = identity else {
@@ -404,6 +407,45 @@ mod tests {
         let found = b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
         assert_eq!(paths(&found), ["xinput:slot0"]);
         assert!(b.open(&found[0]).is_ok());
+    }
+
+    #[test]
+    fn a_reported_slot_is_shown_as_what_xinput_identifies_there() {
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(0, 0x045E, 0x0B12); // an Xbox Series pad
+        api.plug(1, 0x045E, 0x028E); // could be NEXUS's
+        api.plug(2, VENDOR_ID_GAMESIR, PID_WIRED);
+        api.plug(3, VENDOR_ID_GAMESIR, PID_WIRED);
+        api.set(3, |s| s.identity = None); // identity not reported
+        let b = backend(api, 0b1111);
+        let st = statuses(&b, 0b1111);
+        assert_eq!(
+            st[0],
+            SlotUse::NotSupported {
+                vendor_id: 0x045E,
+                product_id: 0x0B12
+            },
+            "not NEXUS's (wrong ID), and not read"
+        );
+        assert_eq!(st[1], SlotUse::NexusVirtual);
+        assert!(matches!(st[2], SlotUse::Used { .. }), "{st:?}");
+        assert_eq!(st[3], SlotUse::NexusVirtual, "unknown identity: fail safe");
+        let found = b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
+        assert_eq!(paths(&found), ["xinput:slot2"]);
+        let id = |vendor_id, product_id| SlotIdentity {
+            vendor_id,
+            product_id,
+            revision: 0,
+        };
+        assert!(exclusion::could_be_nexus_virtual(None));
+        assert!(exclusion::could_be_nexus_virtual(Some(&id(0x045E, 0x028E))));
+        assert!(!exclusion::could_be_nexus_virtual(Some(&id(
+            0x045E, 0x0B12
+        ))));
+        assert!(!exclusion::could_be_nexus_virtual(Some(&id(
+            VENDOR_ID_GAMESIR,
+            PID_WIRED
+        ))));
     }
 
     #[test]

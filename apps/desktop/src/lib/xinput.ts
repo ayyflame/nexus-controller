@@ -28,7 +28,8 @@ export const GAMESIR_UNREADABLE =
 
 /** Note for a slot where the virtual-controller report and XInput disagree. */
 export const INDEX_CONFLICT_NOTE =
-  "Windows' Xbox driver reported NEXUS's virtual controller in this slot, but XInput identifies your GameSir here. NEXUS ignores the report and keeps reading the GameSir.";
+  "Windows' Xbox driver reported NEXUS's virtual controller in this slot, but XInput identifies a different controller here, so NEXUS " +
+  "ignores the report. A GameSir here is still read; any other controller is left alone as usual.";
 
 /** Whether slot `slot` is in `mask` (one bit per slot). */
 export const inSlotMask = (mask: number, slot: number) => slot >= 0 && slot < 4 && (mask & (1 << slot)) !== 0;

@@ -59,5 +59,5 @@ test("slot masks: one bit per player slot, four slots", () => {
   assert.equal(inSlotMask(0b1010, 3), true);
   assert.equal(inSlotMask(0xff, 4), false);
   assert.equal(inSlotMask(0xff, -1), false);
-  assert.match(INDEX_CONFLICT_NOTE, /keeps reading the GameSir/);
+  assert.match(INDEX_CONFLICT_NOTE, /A GameSir here is still read/);
 });

@@ -1,6 +1,7 @@
 // The sidebar's always-visible virtual controller line. Pure, tested.
 
 import type { DeviceSnapshot, EngineStatus } from "../types/engine";
+import { slotConflictText } from "./outputStatus.ts";
 
 export interface OutputLine { label: string; tone: "ok" | "warn" | "error" | "idle"; tip: string }
 
@@ -21,6 +22,9 @@ export function outputLine(status: EngineStatus | null, device: DeviceSnapshot |
   }
   const out = device?.output;
   if (!device) return { label: `${name}: waiting`, tone: "idle", tip: "Connect a DualSense or DualShock 4 by USB." };
+  if (out?.active && device.outputSlotConflict != null) {
+    return { label: `${name}: on`, tone: "ok", tip: `Games see NEXUS as an Xbox 360 controller. ${slotConflictText(device.outputSlotConflict)}` };
+  }
   if (out?.active) {
     const p = out.playerIndex;
     if (p != null && p > 0) return { label: `${name}: player ${p + 1}`, tone: "warn", tip: "Another controller holds player 1; many games only listen to player 1." };

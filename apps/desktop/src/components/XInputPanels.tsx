@@ -46,7 +46,7 @@ export function XInputCard() {
                 <div key={s.slot} className="kv-row" data-tip={conflict ? INDEX_CONFLICT_NOTE : undefined}>
                   <span className="muted">Player {s.slot + 1}</span>
                   <span className={`kv-value small${t.tone === "warn" ? " warn-text" : ""}`}>
-                    {t.text}{conflict && <span className="warn-text"> · virtual-controller report ignored here</span>}
+                    {t.text}{conflict && <span className="warn-text"> · NEXUS's player-slot report ignored here</span>}
                   </span>
                 </div>
               );

@@ -73,7 +73,8 @@ export function Dashboard() {
   const outputValue = activeOutput ? outputLabel[activeOutput]
     : device?.output.retrying ? "Reconnecting…" : requested === "disabled" ? "Off" : "Not connected";
   const outputSub = activeOutput
-    ? `Connected${device?.output.playerIndex != null ? ` · player ${device.output.playerIndex + 1}` : ""}`
+    ? `Connected${device?.output.playerIndex != null ? ` · player ${device.output.playerIndex + 1}`
+      : device?.outputSlotConflict != null ? " · player slot unknown" : ""}`
     : device?.output.retrying ? "Trying again automatically"
       : requested === "disabled" ? "Games don't see NEXUS"
         : vigem === "notInstalled" ? "ViGEmBus driver not installed"

@@ -40,8 +40,8 @@ export function describeCheck(c: OutputCheck): { tone: Tone; title: string; deta
       return { tone: "warn", title: "Waiting for Windows", detail: "The virtual controller exists but Windows hasn't reported its player slot yet." };
     case "slotConflict":
       return { tone: "warn", title: "Can't tell which player slot the virtual controller has",
-        detail: `Windows' Xbox driver reported player ${c.slot + 1} for it, but player ${c.slot + 1} is your GameSir, so NEXUS doesn't compare against it. ` +
-          "Your GameSir is still read normally. Check the virtual controller in a game or in Windows' Game Controllers settings instead." };
+        detail: `Windows' Xbox driver reported player ${c.slot + 1} for it, but XInput shows a different controller in player ${c.slot + 1} (such as your GameSir), so NEXUS doesn't compare against it. ` +
+          "Your controllers are still read normally. Check the virtual controller in a game or in Windows' Game Controllers settings instead." };
     case "unavailable":
       return { tone: "warn", title: "Can't read XInput", detail: c.reason };
     case "missing":

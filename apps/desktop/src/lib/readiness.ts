@@ -2,6 +2,7 @@
 // the user and a game seeing NEXUS, and what to do about each problem.
 // Pure, so every state and its advice is tested.
 
+import { slotConflictText } from "./outputStatus.ts";
 import type { DeviceSnapshot, EngineStatus } from "../types/engine";
 import { modelLabel } from "./format.ts";
 
@@ -96,6 +97,9 @@ function gamesStep(i: ReadinessInput, ready: boolean): ReadyStep {
   if (out?.active === "dualShock4") {
     // No player slots and no XInput read-back for a DualShock 4.
     return { id: "games", title, state: "done", detail: "A virtual DualShock 4 is connected. Games with PlayStation controller support see it; games that read only Xbox controllers don't. Check it in joy.cpl (listed as Wireless Controller).", action: { label: "Open Virtual Controller", ...OUTPUT_TAB } };
+  }
+  if (out?.active && i.device?.outputSlotConflict != null) {
+    return { id: "games", title, state: "done", detail: `Connected. ${slotConflictText(i.device.outputSlotConflict)} Live Viewer › Output Check can't compare while the slot is unknown.` };
   }
   if (out?.active) {
     const slot = out.playerIndex;

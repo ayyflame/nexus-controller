@@ -163,6 +163,12 @@ pub struct DeviceSnapshot {
     pub parse_errors: u64,
     pub last_parse_error: Option<String>,
     pub output: OutputStatus,
+    /// The player slot ViGEmBus reported for this controller's virtual Xbox
+    /// 360 controller, when XInput contradicts it (it identifies a device
+    /// other than an 045E:028E controller in that slot). `output.player_index` is then `None` in the status: which
+    /// slot games see is unknown. Filled in when the status is read.
+    #[serde(default)]
+    pub output_slot_conflict: Option<u8>,
     /// XInput controllers only: measured polling (rate, call time, timer
     /// lateness, thread CPU). Filled in when the status is read.
     pub xinput_polling: Option<PollDiagnostics>,
@@ -179,8 +185,9 @@ pub struct XInputStatus {
     /// Slots ViGEmBus reports for NEXUS's own virtual controllers (bit per
     /// slot). ViGEmBus derives this from the player LED, so it can be wrong.
     pub virtual_slot_mask: u8,
-    /// Reported virtual slots where XInput identifies a GameSir instead
-    /// (bit per slot): the report is wrong there, and the GameSir is read.
+    /// Reported virtual slots where XInput identifies a device that can't be
+    /// NEXUS's own (a GameSir, or any USB ID other than 045E:028E), bit per
+    /// slot: the report is wrong there. A GameSir there is read as normal.
     pub index_conflict_mask: u8,
 }
 
@@ -191,15 +198,25 @@ impl XInputStatus {
     }
 }
 
-/// Reported virtual slots that the last XInput scan found a GameSir in.
+/// Reported virtual slots in which the last XInput scan found a device that
+/// can't be NEXUS's own virtual controller. A reported slot shows as
+/// `NexusVirtual` when its identity fits, so a GameSir (`Used`) or any other
+/// identified device (`NotSupported`) there contradicts the report. Empty,
+/// unidentified or failing slots don't (the scan may predate the report).
 fn index_conflicts(virtual_mask: u8, slots: &[nexus_xinput::exclusion::SlotOverview]) -> u8 {
-    let used = nexus_xinput::exclusion::mask_of(
+    use nexus_xinput::exclusion::SlotUse;
+    let other = nexus_xinput::exclusion::mask_of(
         slots
             .iter()
-            .filter(|s| matches!(s.status, nexus_xinput::exclusion::SlotUse::Used { .. }))
+            .filter(|s| {
+                matches!(
+                    s.status,
+                    SlotUse::Used { .. } | SlotUse::NotSupported { .. }
+                )
+            })
             .map(|s| s.slot),
     );
-    virtual_mask & used
+    virtual_mask & other
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -782,9 +799,23 @@ impl Engine {
         let macros = self.macro_status();
         let mut devices: Vec<DeviceSnapshot> =
             lock(&self.shared.devices).values().cloned().collect();
+        let xinput_slots = nexus_xinput::exclusion::slot_overview();
+        let virtual_slot_mask = self.shared.virtual_slots.mask();
+        let index_conflict_mask = index_conflicts(virtual_slot_mask, &xinput_slots);
         for d in &mut devices {
             d.xinput_polling = nexus_xinput::slot_of_path(&d.device.id.0)
                 .and_then(nexus_xinput::stats::diagnostics);
+            // A reported slot in which XInput shows another device is not
+            // where this virtual controller is: don't publish it as its slot.
+            d.output_slot_conflict = None;
+            if d.output.active == Some(VirtualOutputKind::Xbox360) {
+                if let Some(slot) = d.output.player_index {
+                    if slot < 4 && index_conflict_mask & (1 << slot) != 0 {
+                        d.output_slot_conflict = Some(slot);
+                        d.output.player_index = None;
+                    }
+                }
+            }
         }
         let enumeration_error = lock(&self.shared.enumeration_error).clone();
         let requested_output = *lock(&self.shared.requested_output);
@@ -807,15 +838,11 @@ impl Engine {
             drivers,
             stats,
             gyro_calibrating,
-            xinput: {
-                let slots = nexus_xinput::exclusion::slot_overview();
-                let virtual_slot_mask = self.shared.virtual_slots.mask();
-                XInputStatus {
-                    polling_mode: nexus_xinput::polling_mode(),
-                    index_conflict_mask: index_conflicts(virtual_slot_mask, &slots),
-                    slots,
-                    virtual_slot_mask,
-                }
+            xinput: XInputStatus {
+                polling_mode: nexus_xinput::polling_mode(),
+                index_conflict_mask,
+                slots: xinput_slots,
+                virtual_slot_mask,
             },
         }
     }
@@ -1678,6 +1705,7 @@ fn new_session_handler(
             parse_errors: 0,
             last_parse_error: None,
             output: output.status(),
+            output_slot_conflict: None,
             xinput_polling: None,
         },
     );

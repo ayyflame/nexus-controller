@@ -38,3 +38,13 @@ test("the reason for no virtual controller is named", () => {
   // Off wins over a stale retry flag.
   assert.equal(outputSummary({ ...base, consent: false, output: status({ retrying: true }) }).text, "Off");
 });
+
+test("a player slot that XInput contradicts is shown as unknown, not as a player number or a warning", () => {
+  const s = outputSummary({ ...base, output: status({ active: "xbox360", playerIndex: null }), slotConflict: 0 });
+  assert.equal(s.tone, "ok", "the output works; only the slot is unknown");
+  assert.equal(s.text, "Xbox 360 connected");
+  assert.match(s.detail!, /Player slot unknown/);
+  assert.match(s.detail!, /reported player 1/);
+  assert.match(s.detail!, /NEXUS keeps working/);
+  assert.doesNotMatch(s.detail!, /holds player/);
+});
