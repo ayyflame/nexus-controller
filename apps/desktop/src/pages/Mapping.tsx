@@ -15,6 +15,7 @@ import {
   EMPTY_HISTORY, recordEdit, redoRemap, setRemapAlso, setRemapTarget, undoRemap, type RemapHistory,
 } from "../lib/mappingView";
 import type { ControllerState, Macro, MacroButton, ProcessingConfig, RemapRule, VirtualOutputKind } from "../types/engine";
+import { GAMESIR_PICTURE_NOTE, GAMESIR_UNREADABLE } from "../lib/xinput";
 
 /** `initialControl`: a button to select when the page opens (from Macro Studio's "Show in Mapping"). */
 export function MappingPage({ initialControl }: { initialControl?: string }) {
@@ -111,6 +112,9 @@ function ButtonsTab({ config, onChange, output, initialControl }: {
       {view === "picture"
         ? <MappingView config={config} onEdit={edit} input={input} output={output} macros={macros} onMacrosChanged={setMacros} onOpenOutput={openOutput} toolbarHost={viewTools} initialSelected={initialControl} />
         : <ButtonList config={config} onEdit={edit} input={input} />}
+      {device?.device.model === "gameSirG7Pro8K" && (
+        <p className="muted small map-info">{GAMESIR_PICTURE_NOTE} {GAMESIR_UNREADABLE}</p>
+      )}
       {device?.device.model === "dualSenseEdge" && (
         <p className="muted small map-info">
           DualSense Edge back buttons and Fn buttons: NEXUS doesn't read them yet, so they can't be mapped here. Paddles you set up on the

@@ -25,15 +25,30 @@ export const CALLOUTS: Record<"top" | "left" | "right" | "bottom", MacroButton[]
 
 export const CALLOUT_BUTTONS: MacroButton[] = [...CALLOUTS.top, ...CALLOUTS.left, ...CALLOUTS.right, ...CALLOUTS.bottom];
 
-/** The cards for the controller shown: a DualShock 4 has no Mute button (its layout is otherwise the same). */
-export function calloutsFor(model: ViewModel): typeof CALLOUTS {
+/** The cards for the controller shown: a DualShock 4 has no Mute button (its layout is otherwise the same).
+ *  `xbox`: the controller is an Xbox-layout controller read through XInput
+ *  (GameSir), which has neither a touchpad nor a Mute button. */
+export function calloutsFor(model: ViewModel, xbox = false): typeof CALLOUTS {
+  if (xbox) {
+    return { ...CALLOUTS, top: CALLOUTS.top.filter((b) => b !== "touchpad"), bottom: CALLOUTS.bottom.filter((b) => b !== "mute") };
+  }
   return model === "dualShock4" ? { ...CALLOUTS, bottom: CALLOUTS.bottom.filter((b) => b !== "mute") } : CALLOUTS;
 }
 
-/** A card's name on the controller shown: Share on a DualShock 4 is Create on a DualSense. */
-export function shortName(button: MacroButton, model: ViewModel): string {
+/** A card's name on the controller shown: Share on a DualShock 4 is Create on
+ *  a DualSense; an Xbox-layout controller (GameSir) uses its own names. */
+export function shortName(button: MacroButton, model: ViewModel, xbox = false): string {
+  if (xbox) return XBOX_SHORT_NAMES[button];
   return model === "dualShock4" && button === "select" ? "Share" : SHORT_NAMES[button];
 }
+
+/** Names on an Xbox-layout controller such as the GameSir G7 Pro 8K. */
+export const XBOX_SHORT_NAMES: Record<MacroButton, string> = {
+  north: "Y", east: "B", south: "A", west: "X",
+  leftShoulder: "LB", rightShoulder: "RB", leftTrigger: "LT", rightTrigger: "RT",
+  leftStick: "LS click", rightStick: "RS click", start: "Menu", select: "View", home: "Home", touchpad: "Touchpad", mute: "Mute",
+  dpadUp: "D-pad up", dpadDown: "D-pad down", dpadLeft: "D-pad left", dpadRight: "D-pad right",
+};
 
 /** Short PlayStation names for the cards. */
 export const SHORT_NAMES: Record<MacroButton, string> = {

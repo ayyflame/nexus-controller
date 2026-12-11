@@ -39,7 +39,9 @@ use nexus_virtual_controller::{
 };
 use nexus_xinput::exclusion::SlotOverview;
 use nexus_xinput::stats::PollDiagnostics;
-use nexus_xinput::{GameSirXInputDriver, PollingMode, VirtualSlots};
+/// How often XInput (GameSir) controllers are polled.
+pub use nexus_xinput::PollingMode;
+use nexus_xinput::{GameSirXInputDriver, VirtualSlots};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -789,6 +791,11 @@ impl Engine {
                 virtual_slot_mask: self.shared.virtual_slots.mask(),
             },
         }
+    }
+
+    /// The XInput polling mode in use.
+    pub fn xinput_polling_mode(&self) -> PollingMode {
+        nexus_xinput::polling_mode()
     }
 
     /// How often XInput controllers are polled. Applies to every XInput

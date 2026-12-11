@@ -3,7 +3,7 @@
 
 use crate::AppState;
 use nexus_controller_core::VirtualOutputKind;
-use nexus_engine::{EngineStatus, HidDiagnostic};
+use nexus_engine::{EngineStatus, HidDiagnostic, PollingMode};
 use nexus_input_processing::ProcessingConfig;
 use nexus_macro_engine::{Macro, RecordingResult, ValidationIssue};
 use nexus_profile_manager::{MacroMeta, Profile, ProfileError, ProfileMeta, ProfileStore};
@@ -619,6 +619,37 @@ pub fn set_auto_switch(state: State<'_, AppState>, enabled: bool) -> CmdResult<(
     Ok(())
 }
 
+/// Settings key of the XInput polling mode (`PollingMode::as_str`).
+pub const KEY_XINPUT_POLLING: &str = "xinput_polling_mode";
+
+/// The saved XInput polling mode; Automatic when none is saved or the value
+/// is unknown.
+pub fn saved_xinput_polling(store: &ProfileStore) -> PollingMode {
+    store
+        .get_setting(KEY_XINPUT_POLLING)
+        .ok()
+        .flatten()
+        .and_then(|v| PollingMode::parse(&v))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn get_xinput_polling(state: State<'_, AppState>) -> PollingMode {
+    state.engine.xinput_polling_mode()
+}
+
+/// Sets how often XInput (GameSir) controllers are polled: applies at once,
+/// to connected controllers too, and is remembered.
+#[tauri::command]
+pub fn set_xinput_polling(state: State<'_, AppState>, mode: PollingMode) -> CmdResult<PollingMode> {
+    let mut store = state.store.lock().map_err(|_| "profile store poisoned")?;
+    store
+        .set_setting(KEY_XINPUT_POLLING, mode.as_str())
+        .map_err(profile_error)?;
+    state.engine.set_xinput_polling_mode(mode);
+    Ok(mode)
+}
+
 #[tauri::command]
 pub fn list_templates() -> &'static [ProfileTemplate] {
     TEMPLATES
@@ -1107,6 +1138,22 @@ mod tests {
         assert_eq!(
             effective_output(&store, VirtualOutputKind::Xbox360),
             VirtualOutputKind::Disabled
+        );
+    }
+
+    #[test]
+    fn the_xinput_polling_mode_is_remembered_and_defaults_to_automatic() {
+        let mut store = ProfileStore::open_in_memory().unwrap();
+        assert_eq!(saved_xinput_polling(&store), PollingMode::Automatic);
+        store
+            .set_setting(KEY_XINPUT_POLLING, PollingMode::HighPerformance.as_str())
+            .unwrap();
+        assert_eq!(saved_xinput_polling(&store), PollingMode::HighPerformance);
+        store.set_setting(KEY_XINPUT_POLLING, "warp").unwrap();
+        assert_eq!(
+            saved_xinput_polling(&store),
+            PollingMode::Automatic,
+            "an unknown value falls back"
         );
     }
 }

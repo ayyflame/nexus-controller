@@ -25,6 +25,7 @@ import {
 import { engineApi } from "../lib/engine";
 import { connectionLabel, describeDeviceEvent, deviceEventDetail, durationText, formatLabel, modelLabel, modelWithRevision, usbIdText } from "../lib/format";
 import { BUTTONS } from "../lib/macros";
+import { GAMESIR_PICTURE_NOTE, GAMESIR_UNREADABLE } from "../lib/xinput";
 import { withDefaults } from "../lib/processing";
 import type { ControllerModel, ControllerState, DeviceSnapshot, Macro, MacroButton, ProcessingConfig } from "../types/engine";
 
@@ -167,6 +168,7 @@ function LiveTab({ device, config, onCalibrate }: { device: DeviceSnapshot; conf
           ]} />
           <span className="muted small">{view === "input" ? "Click a control to see what it does." : `Playing macros: ${device.playingMacros.length || "none"}`}</span>
         </div>
+        {device.device.model === "gameSirG7Pro8K" && <p className="muted small">{GAMESIR_PICTURE_NOTE} {GAMESIR_UNREADABLE}</p>}
         {view === "input" ? (
           <>
             <ControllerVisual state={input} live selected={selected} marks={marks} onSelect={(b) => setSelected((c) => (c === b ? null : b))} />

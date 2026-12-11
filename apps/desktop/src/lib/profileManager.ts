@@ -20,18 +20,25 @@ export interface ProfileMeta {
   controllers?: ControllerProfiles;
 }
 
-export type ControllerFamily = "dualSense" | "dualShock4";
-export type ControllerProfiles = Record<ControllerFamily, number | null>;
+export type ControllerFamily = "dualSense" | "dualShock4" | "gameSir";
+/** `gameSir` is missing from builds older than GameSir support. */
+export type ControllerProfiles = Record<"dualSense" | "dualShock4", number | null> & { gameSir?: number | null };
+
+export const CONTROLLER_FAMILIES: readonly ControllerFamily[] = ["dualSense", "dualShock4", "gameSir"];
+
+export const familyLabel: Record<ControllerFamily, string> = {
+  dualSense: "DualSense", dualShock4: "DualShock 4", gameSir: "GameSir",
+};
 
 export const EMPTY_META: ProfileMeta = {
-  pinned: [], lastUsedMs: {}, startup: null, protected: -1, controllers: { dualSense: null, dualShock4: null },
+  pinned: [], lastUsedMs: {}, startup: null, protected: -1, controllers: { dualSense: null, dualShock4: null, gameSir: null },
 };
 
 /** The controller types this profile is chosen for. */
 export function controllerTypesFor(meta: ProfileMeta, id: number): ControllerFamily[] {
   const c = meta.controllers;
   if (!c) return [];
-  return (["dualSense", "dualShock4"] as const).filter((f) => c[f] === id);
+  return CONTROLLER_FAMILIES.filter((f) => c[f] === id);
 }
 
 export type SortKey = "recent" | "name" | "modified" | "created";

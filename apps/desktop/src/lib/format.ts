@@ -12,6 +12,7 @@ export const modelLabel: Record<ControllerModel, string> = {
   dualSense: "DualSense",
   dualSenseEdge: "DualSense Edge",
   dualShock4: "DualShock 4",
+  gameSirG7Pro8K: "GameSir G7 Pro 8K",
 };
 
 /** Sony product IDs of the DualShock 4 hardware revisions NEXUS supports. */
@@ -29,7 +30,7 @@ export function controllerName(device: { device: { model: ControllerModel } } | 
 }
 
 /** Supported controllers, for messages shown before one is connected. */
-export const SUPPORTED_CONTROLLERS = "DualSense or DualShock 4";
+export const SUPPORTED_CONTROLLERS = "DualSense, DualShock 4 or GameSir G7 Pro 8K";
 
 export const outputLabel: Record<VirtualOutputKind, string> = {
   disabled: "Disabled",
@@ -43,6 +44,7 @@ export const formatLabel: Record<ReportFormat, string> = {
   dualSenseBluetooth: "Bluetooth report 0x31",
   dualSenseBluetoothBasic: "Bluetooth basic report 0x01",
   dualShock4Usb: "DualShock 4 USB report 0x01",
+  xInput: "XInput state (read by NEXUS)",
 };
 
 export function backendReady(s: BackendStatus): boolean {

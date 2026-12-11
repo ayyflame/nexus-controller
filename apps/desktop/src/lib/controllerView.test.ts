@@ -42,3 +42,11 @@ test("the picture's description names Share on a DualShock 4", async () => {
   assert.match(describeState(s), /Create/);
   assert.match(describeState({ ...s, format: "dualShock4Usb" }), /Share/);
 });
+
+test("a GameSir (XInput) state is described with Xbox names", () => {
+  const s = state();
+  s.format = "xInput";
+  s.buttons.south = true; s.buttons.select = true; s.buttons.home = true; s.buttons.rightShoulder = true;
+  s.rightTrigger.value = 0.5;
+  assert.equal(describeState(s), "Pressed: A, RB, RT 50%, View, Home");
+});

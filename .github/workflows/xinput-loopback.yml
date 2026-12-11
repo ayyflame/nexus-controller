@@ -63,6 +63,14 @@ jobs:
       # Virtual DualShock 4 (same driver): appears once as 054C:05C4, is
       # classified as virtual from the real PnP tree (so NEXUS never reads its
       # own output), and every control reads back through Windows HID.
+      # XInput *input* (GameSir G7 Pro 8K support) without the controller:
+      # a virtual Xbox 360 controller with the GameSir's USB vendor ID stands
+      # in for it. Checks the undocumented identity call, exact values, the
+      # polling rate this Windows achieves per mode, and that NEXUS never
+      # reads a slot it is told is its own.
+      - name: Read a stand-in GameSir through NEXUS's XInput backend
+        run: cargo test --release -p nexus-xinput --locked --test vigem_stand_in -- --ignored --nocapture --test-threads=1
+
       - name: Read the virtual DualShock 4 back through Windows HID
         if: success() || failure()
         run: cargo test -p nexus-virtual-controller --locked --test ds4_hid_loopback -- --ignored --nocapture --test-threads=1

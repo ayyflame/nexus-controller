@@ -69,7 +69,12 @@ export function performanceFindings(d: DeviceSnapshot, status: EngineStatus | nu
       detail: `${status.outputBackendStatus.reason} Games don't receive NEXUS's output until the driver answers.`,
       action: { label: "Open Virtual Controller", page: "virtual-controller" } });
   }
-  if (o.active && o.playerIndex !== null && o.playerIndex > 0) {
+  if (d.device.model === "gameSirG7Pro8K" && o.active) {
+    out.push({ id: "xinput-double", tone: "warn", title: "Games may see the GameSir twice",
+      detail: "The GameSir is itself an Xbox-type (XInput) controller, so games can read it directly as well as NEXUS's virtual controller: inputs may arrive twice, unprocessed and processed. Hiding the GameSir from games needs a change outside NEXUS; see the GameSir notes in the documentation before changing anything.",
+      action: { label: "Open Virtual Controller", page: "virtual-controller" } });
+  }
+  if (o.active && o.playerIndex !== null && o.playerIndex > 0 && d.device.model !== "gameSirG7Pro8K") {
     out.push({ id: "slot", tone: "warn", title: `The virtual controller is player ${o.playerIndex + 1}`,
       detail: "Another Xbox-type controller holds player 1. Games that only listen to player 1 won't react to NEXUS." ,
       action: { label: "Open Virtual Controller", page: "virtual-controller" } });

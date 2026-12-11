@@ -10,6 +10,7 @@ import { pageHidden } from "../lib/visibility";
 import { ReleaseNotes, UpdateActions } from "../components/UpdateBanner";
 import { Switch } from "../components/macro/common";
 import { ReportInspector } from "../components/ReportInspector";
+import { XInputCard } from "../components/XInputPanels";
 import { DEFAULT_BEHAVIOUR, closeText, startupView } from "../lib/windowsIntegration";
 import { Segmented } from "../components/controller/widgets";
 import { DEFAULT_APPEARANCE, PRESETS, useAppearance, type AppearancePreset } from "../lib/appearance";
@@ -404,6 +405,7 @@ export function Settings() {
                 </button>
               </div>
             </div>
+            <XInputCard />
             <HidDevicesSection />
           </Section>
 

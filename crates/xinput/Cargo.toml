@@ -23,3 +23,7 @@ test-support = []
 
 [dev-dependencies]
 serde_json.workspace = true
+
+# Only for the ignored real-driver check (tests/vigem_stand_in.rs).
+[target."cfg(windows)".dev-dependencies]
+vigem-client = "0.1.4"

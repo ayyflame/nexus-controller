@@ -10,6 +10,7 @@ import {
 import { BUTTONS, MODES, pressedButtons } from "../../lib/macros";
 import { engineApi, errorMessage } from "../../lib/engine";
 import { useShownModel } from "../../hooks/useShownModel";
+import { useConnectedModel } from "../../hooks/useEngine";
 import type { ViewModel } from "../../lib/controller3d";
 import type { ControllerState, Macro, MacroButton, ProcessingConfig, VirtualOutputKind } from "../../types/engine";
 
@@ -58,9 +59,12 @@ export function MappingView({ config, onEdit, input, output, macros, onMacrosCha
   const toggle = (b: MacroButton) => setSelected((cur) => (cur === b ? null : b));
   // Cards and names follow the controller shown (no Mute card, "Share" on a DualShock 4).
   const model = useShownModel(input);
-  const callouts = calloutsFor(model);
+  // A GameSir (XInput) is shown on the DualSense picture with its own names.
+  const connected = useConnectedModel();
+  const xbox = input ? input.format === "xInput" : connected === "gameSirG7Pro8K";
+  const callouts = calloutsFor(model, xbox);
   // A control that isn't on the controller shown (Mute on a DualShock 4) can't stay selected.
-  const shown = selected && !callouts.bottom.includes(selected) && SIDE_OF[selected] === "bottom" ? null : selected;
+  const shown = selected && ![...callouts.top, ...callouts.left, ...callouts.right, ...callouts.bottom].includes(selected) ? null : selected;
 
   useEffect(() => {
     if (!shown) return;
@@ -81,7 +85,7 @@ export function MappingView({ config, onEdit, input, output, macros, onMacrosCha
         aria-label={`${BUTTONS[b].name}: ${c.sends}${c.notes.length ? `. ${c.notes.join(". ")}` : ""}`}
         onClick={() => toggle(b)} onMouseEnter={() => setHover(b)} onMouseLeave={() => setHover(null)}
         onFocus={() => setHover(b)} onBlur={() => setHover(null)}>
-        <span className="map-card-name">{shortName(b, model)}</span>
+        <span className="map-card-name">{shortName(b, model, xbox)}</span>
         <span className="map-card-sends">{c.sends}</span>
         {c.notes.length > 0 && <span className="map-card-note">{c.notes.join(" · ")}</span>}
       </button>
@@ -119,7 +123,7 @@ export function MappingView({ config, onEdit, input, output, macros, onMacrosCha
       </div>
 
       {shown
-        ? <MappingEditor key={shown} button={shown} model={model} config={config} onEdit={onEdit} output={output} macros={macros}
+        ? <MappingEditor key={shown} button={shown} model={model} xbox={xbox} config={config} onEdit={onEdit} output={output} macros={macros}
             onMacrosChanged={onMacrosChanged} onClose={() => setSelected(null)} onOpenOutput={onOpenOutput}
             initialTab={shown === initialSelected ? "macro" : "controller"} />
         : <p className="muted small mapping-hint">Select a card or a control on the controller to change what it does.</p>}
@@ -187,8 +191,8 @@ function useConnectors(
 
 type EditorTab = "controller" | "macro";
 
-function MappingEditor({ button, model, config, onEdit, output, macros, onMacrosChanged, onClose, onOpenOutput, initialTab = "controller" }: {
-  button: MacroButton; model: ViewModel; config: ProcessingConfig; onEdit: (c: ProcessingConfig) => void; output: VirtualOutputKind;
+function MappingEditor({ button, model, xbox, config, onEdit, output, macros, onMacrosChanged, onClose, onOpenOutput, initialTab = "controller" }: {
+  button: MacroButton; model: ViewModel; xbox: boolean; config: ProcessingConfig; onEdit: (c: ProcessingConfig) => void; output: VirtualOutputKind;
   macros: Macro[]; onMacrosChanged: (m: Macro[]) => void; onClose: () => void; onOpenOutput: () => void; initialTab?: EditorTab;
 }) {
   const mapping = buttonMapping(button, config, macros);
@@ -197,9 +201,10 @@ function MappingEditor({ button, model, config, onEdit, output, macros, onMacros
   const rule = config.remap.find((r) => r.from === button);
   const target = !rule || rule.to === button ? "same" : rule.to === null ? "off" : rule.to;
   const also = rule?.also?.[0] ?? null;
-  // A DualShock 4 has no Mute button to choose.
-  const others = CALLOUT_BUTTONS.filter((b) => b !== button && !(model === "dualShock4" && b === "mute"));
-  const name = (b: MacroButton) => shortName(b, model);
+  // A DualShock 4 has no Mute button to choose. A GameSir has no touchpad
+  // either, but a remap can still send one to a DualShock 4 output.
+  const others = CALLOUT_BUTTONS.filter((b) => b !== button && !((model === "dualShock4" || xbox) && b === "mute"));
+  const name = (b: MacroButton) => shortName(b, model, xbox);
   const own = gameLabel(button, output);
   const started = macros.filter((m) => m.trigger === button);
   const layerLines = [

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { DeviceSelector } from "../components/controller/advanced";
 import { Panel } from "../components/controller/widgets";
 import { Icon } from "../components/Icons";
+import { XInputPollingPanel } from "../components/XInputPanels";
 import { StatusStrip, StatusTile, type TileTone } from "../components/StatusTile";
 import { useEngine, usePrimaryDevice } from "../hooks/useEngine";
 import { useNow } from "../hooks/useNow";
@@ -129,6 +130,8 @@ function DeviceView({ device: d }: { device: DeviceSnapshot }) {
             [<>Dropped reports <Kind estimate /></>, d.input ? d.sequenceGaps.toLocaleString("en-US") : "No input yet"],
           ]} />
         </Panel>
+
+        <XInputPollingPanel device={d} />
 
         <Panel title="2 · Processing in NEXUS" aside={<Kind />}>
           <p className="muted small perf-lead">From the moment NEXUS reads a report until the virtual controller has the result. The total is split into the stages below.</p>

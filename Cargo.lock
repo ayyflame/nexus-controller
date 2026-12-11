@@ -2394,6 +2394,7 @@ dependencies = [
  "nexus-device-manager",
  "serde",
  "serde_json",
+ "vigem-client",
  "windows-sys 0.61.2",
 ]
 

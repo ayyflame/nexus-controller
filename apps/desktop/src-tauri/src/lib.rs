@@ -183,12 +183,16 @@ pub fn run() {
                 eprintln!("NEXUS: could not load macros: {e}");
                 Vec::new()
             });
+            // The saved XInput polling mode. Applied right after the engine
+            // starts: XInput readers look the mode up on every poll.
+            let polling = commands::saved_xinput_polling(&store);
             let engine = Arc::new(Engine::start_default(EngineConfig {
                 initial_output: commands::effective_output(&store, profile.virtual_output),
                 processing: profile.processing.clone(),
                 macros,
                 ..Default::default()
             }));
+            engine.set_xinput_polling_mode(polling);
             let bridge = bridge::Bridge::spawn(app.handle().clone(), engine.clone());
             let auto_switch = store.auto_switch_enabled().unwrap_or(true);
 
@@ -254,6 +258,8 @@ pub fn run() {
             commands::get_raw_reports,
             commands::get_hid_diagnostics,
             commands::rescan_devices,
+            commands::get_xinput_polling,
+            commands::set_xinput_polling,
             commands::list_profiles,
             commands::get_active_profile,
             commands::set_active_profile,

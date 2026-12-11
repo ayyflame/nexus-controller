@@ -15,8 +15,23 @@ export const CONTROLS: Array<{ id: MacroButton | "lstickMove" | "rstickMove" | "
 
 export type ControlId = (typeof CONTROLS)[number]["id"];
 
-/** The controls one model has: a DualShock 4 has no mute button and calls Create "Share". */
+/** GameSir (Xbox layout) names, by control. */
+const XBOX_LABELS: Partial<Record<ControlId, string>> = {
+  south: "A", east: "B", west: "X", north: "Y",
+  leftShoulder: "LB", rightShoulder: "RB", leftTrigger: "LT", rightTrigger: "RT",
+  leftStick: "Left stick click", rightStick: "Right stick click",
+  select: "View", start: "Menu", home: "Home",
+};
+
+/** The controls one model has: a DualShock 4 has no mute button and calls
+ *  Create "Share"; a GameSir (read through XInput) has no touchpad or mute
+ *  and uses Xbox names. */
 export function controlsFor(model?: ControllerModel | null): typeof CONTROLS {
+  if (model === "gameSirG7Pro8K") {
+    return CONTROLS
+      .filter((c) => c.id !== "touchpad" && c.id !== "touchMove" && c.id !== "mute")
+      .map((c) => ({ ...c, label: XBOX_LABELS[c.id] ?? c.label }));
+  }
   if (model !== "dualShock4") return CONTROLS;
   return CONTROLS.filter((c) => c.id !== "mute").map((c) => (c.id === "select" ? { ...c, label: "Share" } : c));
 }

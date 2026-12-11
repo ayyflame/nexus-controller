@@ -64,9 +64,29 @@ export interface TestState {
   steps: StepDef[];
 }
 
+/** The GameSir G7 Pro 8K, read through XInput: Xbox names, no touchpad or
+ *  mute. Its extra buttons (back paddles, M) are not visible to XInput, so
+ *  they are not tested here; see docs/gamesir-g7-pro-8k.md. */
+const XINPUT_STEPS: StepDef[] = [
+  { id: "face", title: "Face buttons", hint: "Press and release A, B, X and Y.",
+    checks: [btn("south", "A"), btn("east", "B"), btn("west", "X"), btn("north", "Y")] },
+  STEPS[1]!,
+  { id: "bumpers", title: "Bumpers", hint: "Press and release LB and RB.",
+    checks: [btn("leftShoulder", "LB"), btn("rightShoulder", "RB")] },
+  { id: "triggers", title: "Triggers", hint: "Pull LT and RT all the way down, then let them go completely.",
+    checks: [{ id: "l2", kind: "trigger", side: "left", label: "LT" }, { id: "r2", kind: "trigger", side: "right", label: "RT" }] },
+  { id: "clicks", title: "Stick clicks", hint: "Click both sticks.",
+    checks: [btn("leftStick", "Left stick click"), btn("rightStick", "Right stick click")] },
+  STEPS[5]!,
+  STEPS[6]!,
+  { id: "system", title: "View, Menu and Home", hint: "Press and release View, Menu and the Home button. If the Xbox Game Bar opens on Home, close it.",
+    checks: [btn("select", "View"), btn("start", "Menu"), btn("home", "Home")] },
+];
+
 /** The steps for one controller model. A DualShock 4 has no mute button
  *  (that step would never pass) and calls Create "Share". */
 export function stepsFor(model?: ControllerModel | null): StepDef[] {
+  if (model === "gameSirG7Pro8K") return XINPUT_STEPS;
   if (model !== "dualShock4") return STEPS;
   return STEPS.filter((s) => s.id !== "extra").map((s) => s.id !== "system" ? s : {
     ...s, title: "Share, Options and PS", hint: "Press and release Share, Options and the PS button.",

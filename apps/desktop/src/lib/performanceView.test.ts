@@ -86,3 +86,13 @@ test("report rate says when there is none", () => {
   assert.equal(rateText(device()), "250 reports/s");
   assert.equal(rateText(device({ lastReportMs: null })), "No reports yet");
 });
+
+test("a GameSir with a virtual controller: games may read it twice; no separate player-slot finding", () => {
+  const gs = (output: Partial<DeviceSnapshot["output"]>) => device({
+    device: { id: "xinput:slot0", model: "gameSirG7Pro8K", connection: "usb", origin: "physical", vendorId: 0x3537, productId: 0x1022, productName: null, serialNumber: null },
+    output: { ...device().output, ...output },
+  });
+  assert.deepEqual(ids(gs({ playerIndex: 1 })), ["xinput-double"]);
+  assert.deepEqual(ids(gs({ requested: "dualShock4", active: "dualShock4", playerIndex: null })), ["xinput-double"], "games that read XInput still see the GameSir");
+  assert.deepEqual(ids(gs({ requested: "disabled", active: null, playerIndex: null })), []);
+});

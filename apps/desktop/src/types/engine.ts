@@ -5,7 +5,8 @@
 // (controller-core: device_event_json_shape_matches_frontend_contract).
 
 export type ConnectionType = "usb" | "bluetooth" | "unknown";
-export type ControllerModel = "dualSense" | "dualSenseEdge" | "dualShock4";
+/** gameSirG7Pro8K: read through XInput (see docs/gamesir-g7-pro-8k.md). */
+export type ControllerModel = "dualSense" | "dualSenseEdge" | "dualShock4" | "gameSirG7Pro8K";
 export type DeviceOrigin = "physical" | "virtual" | "unknown";
 export type VirtualOutputKind = "disabled" | "xbox360" | "dualShock4";
 
@@ -38,7 +39,7 @@ export interface TouchpadState { points: [TouchPoint, TouchPoint]; width: number
 export interface MotionState { gyroRaw: [number, number, number]; accelRaw: [number, number, number]; sensorTimestamp: number }
 export type BatteryStatus = "discharging" | "charging" | "full" | "error" | "unknown";
 export interface BatteryState { percent: number; status: BatteryStatus }
-export type ReportFormat = "unknown" | "dualSenseUsb" | "dualSenseBluetooth" | "dualSenseBluetoothBasic" | "dualShock4Usb";
+export type ReportFormat = "unknown" | "dualSenseUsb" | "dualSenseBluetooth" | "dualSenseBluetoothBasic" | "dualShock4Usb" | "xInput";
 
 export interface ControllerState {
   leftStick: StickState;
@@ -102,6 +103,70 @@ export interface DeviceSnapshot {
   parseErrors: number;
   lastParseError: string | null;
   output: OutputStatus;
+  /** XInput (GameSir) controllers only: polling measurements, every 0.5 s. */
+  xinputPolling?: XInputPollDiagnostics | null;
+}
+
+// ---- XInput input (crates/xinput) ----
+
+export type XInputPollingMode = "automatic" | "standard" | "highPerformance" | "maximum";
+
+/** Time spread in µs (percentiles are 10 µs buckets, upper edge). */
+export interface Spread { meanUs: number; p50Us: number; p99Us: number; maxUs: number }
+
+export interface XInputSlotIdentity { vendorId: number; productId: number; revision: number }
+export type XInputBatteryKind = "disconnected" | "wired" | "alkaline" | "nimh" | "unknown";
+export type XInputBatteryLevel = "empty" | "low" | "medium" | "full";
+
+export interface XInputPollDiagnostics {
+  slot: number;
+  mode: XInputPollingMode;
+  /** Requested wait between polls right now. */
+  targetIntervalUs: number;
+  /** Automatic mode: the controller counts as in use (fast polling). */
+  automaticActive: boolean;
+  windowMs: number;
+  pollsPerSecond: number;
+  /** Measured time between polls (what the Windows timer achieved). */
+  pollInterval: Spread;
+  /** Time one XInputGetState call took. */
+  xinputCall: Spread;
+  /** How late each timer wait woke up. */
+  timerLate: Spread;
+  /** Polls per second whose input differed from the previous poll. */
+  changesPerSecond: number;
+  /** How fast XInput's packet number moved (driver-specific meaning). */
+  packetAdvancePerSecond: number;
+  /** Reports handed to NEXUS per second (changes plus 4 ms keep-alives). */
+  reportsPerSecond: number;
+  totalPolls: number;
+  totalChanges: number;
+  pollsSkippingPackets: number;
+  unmappedButtonBits: number;
+  callErrors: number;
+  /** Reader thread CPU, % of one core; null where Windows did not say. */
+  threadCpuPercent: number | null;
+  guideSupported: boolean;
+  identity: XInputSlotIdentity | null;
+  battery: { kind: XInputBatteryKind; level: XInputBatteryLevel } | null;
+}
+
+export type XInputSlotUse =
+  | { kind: "empty" }
+  | { kind: "nexusVirtual" }
+  | { kind: "unidentified" }
+  | { kind: "notSupported"; vendorId: number; productId: number }
+  | { kind: "used"; vendorId: number; productId: number; description: string | null; physical: boolean }
+  | { kind: "error"; code: number };
+
+export interface XInputSlotOverview { slot: number; status: XInputSlotUse }
+
+export interface XInputStatus {
+  pollingMode: XInputPollingMode;
+  /** The four XInput slots as of the last scan (empty off Windows). */
+  slots: XInputSlotOverview[];
+  /** Slots held by NEXUS's own virtual controllers (bit per slot). */
+  virtualSlotMask: number;
 }
 
 export interface EngineStatus {
@@ -121,6 +186,8 @@ export interface EngineStatus {
   drivers: DriverStatus;
   stats: EngineStats;
   gyroCalibrating: boolean;
+  /** Absent from engine builds without XInput input. */
+  xinput?: XInputStatus;
 }
 
 export interface EngineStats { connects: number; disconnects: number; connectionErrors: number }

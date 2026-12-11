@@ -61,6 +61,8 @@ export function diagnosticsReport(
       outputBackend: status.outputBackend,
       outputBackendStatus: status.outputBackendStatus,
       drivers: status.drivers,
+      // XInput (GameSir) input: polling mode, the four slots, NEXUS's own.
+      xinput: status.xinput ?? null,
     },
     windows: windows && {
       behaviour: windows.behaviour,
@@ -105,6 +107,7 @@ export function diagnosticsReport(
       connectedForSeconds: Math.round((now.getTime() - d.connectedAtMs) / 1000),
       lastParseError: d.lastParseError,
       lastInput: d.input,
+      xinputPolling: d.xinputPolling ?? null,
     })),
     hidScan: hid,
     rawReports: raw.map((r) => ({

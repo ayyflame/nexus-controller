@@ -169,5 +169,8 @@ export function modelFor(format: ReportFormat | null | undefined, connected: Con
   if (format === "dualSenseUsb" || format === "dualSenseBluetooth" || format === "dualSenseBluetoothBasic") return "dualSense";
   if (connected === "dualShock4") return "dualShock4";
   if (connected === "dualSense" || connected === "dualSenseEdge") return "dualSense";
+  // NEXUS has no picture of a GameSir: it is shown on the DualSense picture,
+  // with Xbox names where the UI names buttons (see mappingView.ts).
+  if (format === "xInput" || connected === "gameSirG7Pro8K") return "dualSense";
   return last;
 }

@@ -115,3 +115,16 @@ test("version 3 adds virtual-controller status, slow driver calls and Windows se
   assert.deepEqual(r.engine.drivers, { vigembus: "installed", hidhide: "unknown" });
   assert.equal(JSON.parse(build([device(256)])).windows, null, "Windows settings optional");
 });
+
+test("XInput (GameSir) slots and polling measurements are included, null when absent", () => {
+  const none = JSON.parse(build([device(256)]));
+  assert.equal(none.engine.xinput, null, "engine builds without XInput");
+  assert.equal(none.connectedDevices[0].xinputPolling, null);
+  const d = device(256);
+  d.xinputPolling = { slot: 0, pollsPerSecond: 1900 } as DeviceSnapshot["xinputPolling"];
+  const s = status([d]);
+  s.xinput = { pollingMode: "automatic", slots: [{ slot: 0, status: { kind: "nexusVirtual" } }], virtualSlotMask: 1 };
+  const r = JSON.parse(diagnosticsReport(appInfo, s, [], [], [], "TestAgent/1.0", new Date(1_060_000)));
+  assert.deepEqual(r.engine.xinput, s.xinput);
+  assert.equal(r.connectedDevices[0].xinputPolling.pollsPerSecond, 1900);
+});

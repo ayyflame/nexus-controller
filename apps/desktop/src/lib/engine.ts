@@ -5,7 +5,7 @@ import type {
   OutputCheck, RestorePoint, WindowBehaviour, WindowsIntegration,
   AppInfo, CommandError, EngineEvent, HidDiagnostic, EngineStatus, LogEntry, Macro, Profile, RawReport,
   ConfigConflict, DriverStatus, ExportResult, GyroCalibration, ImportMode, ImportPreview, ImportReport, ProcessingConfig,
-  MacroMeta, ProfileTemplate, RecordingResult, ValidationIssue, VirtualOutputKind,
+  MacroMeta, ProfileTemplate, RecordingResult, ValidationIssue, VirtualOutputKind, XInputPollingMode,
 } from "../types/engine";
 import type { UpdateStatus } from "./updates";
 
@@ -50,6 +50,8 @@ export const engineApi = {
   getRawReports: (limit?: number) => invoke<RawReport[]>("get_raw_reports", { limit }),
   getHidDiagnostics: () => invoke<HidDiagnostic[]>("get_hid_diagnostics"),
   rescanDevices: () => invoke<void>("rescan_devices"),
+  getXInputPolling: () => invoke<XInputPollingMode>("get_xinput_polling"),
+  setXInputPolling: (mode: XInputPollingMode) => invoke<XInputPollingMode>("set_xinput_polling", { mode }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
   getActiveProfile: () => invoke<Profile>("get_active_profile"),
   setActiveProfile: (id: number) => invoke<Profile>("set_active_profile", { id }),
