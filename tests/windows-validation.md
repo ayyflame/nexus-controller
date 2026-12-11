@@ -10,7 +10,7 @@ Commands are for **PowerShell**, run from the repository folder unless a step sa
 
 | For | Needed |
 |---|---|
-| Sections 1–4 (software) | Windows 11 x64, Git for Windows, Rust via rustup with the MSVC toolchain (CI uses 1.100.0), Visual Studio 2022 Build Tools with *Desktop development with C++* (MSVC + Windows SDK), Node 20, WebView2 (part of Windows 11) |
+| Sections 1–4 (software) | Windows 11 x64, Git for Windows, Rust via rustup with the MSVC toolchain (CI uses 1.100.0), Visual Studio 2022 Build Tools with *Desktop development with C++* (MSVC + Windows SDK), Node 22.18 or newer (CI uses 22.23.5; `npm test` cannot start on Node 20), WebView2 (part of Windows 11) |
 | Section 4 | ViGEmBus 1.22 installed (no controller needed) |
 | Sections 5–9 | A DualSense on USB; a first-revision DualShock 4 (054C:05C4) for the DS4 rows; HidHide only for section 8 |
 

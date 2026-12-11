@@ -27,8 +27,14 @@ $host_triple = ((rustc -vV) -match "^host:") -replace "host: ", ""
 Report "Rust MSVC toolchain" ($host_triple -eq "x86_64-pc-windows-msvc") (Or $host_triple "unknown")
 
 $node = (node --version) 2>$null
-$nodeOk = $node -and ([int]($node.TrimStart('v').Split('.')[0]) -ge 20)
-Report "Node.js >= 20" $nodeOk (Or $node "not found")
+# npm test runs `node --test "src/**/*.test.ts"`: test globs and built-in
+# TypeScript type stripping need Node 22.18+ (or 23.6+). CI uses 22.23.5.
+$nodeOk = $false
+if ($node -match '^v(\d+)\.(\d+)') {
+    $major = [int]$Matches[1]; $minor = [int]$Matches[2]
+    $nodeOk = ($major -eq 22 -and $minor -ge 18) -or ($major -eq 23 -and $minor -ge 6) -or ($major -ge 24)
+}
+Report "Node.js 22.18+ (or 23.6+)" $nodeOk (Or $node "not found")
 $npm = (npm --version) 2>$null
 Report "npm" ([bool]$npm) (Or $npm "not found")
 

@@ -42,6 +42,12 @@ fn config() -> EngineConfig {
         // notifications on (real Windows), polling would relax to the 5 s
         // safety net and simulated re-plugs would only be seen after 5 s.
         hotplug: false,
+        // Many tests hold a macro while no reports arrive, on purpose. Only
+        // the silence tests (X18) use the real limit, SILENT_INPUT_LIMIT.
+        silent_input_limit: Duration::from_secs(3600),
+        // The sleep tests call prepare_for_sleep / resume_after_sleep
+        // directly; a real sleep of the test machine must not interfere.
+        sleep_notifications: false,
         ..Default::default()
     }
 }
@@ -1443,8 +1449,29 @@ fn xbox_engine_stalling(
     stall_ms: Arc<AtomicU64>,
     stale_after: Duration,
 ) -> (MockHidBackend, Engine, PadLog) {
+    xbox_engine_custom(
+        installed,
+        stall_ms,
+        usb_info(),
+        EngineConfig {
+            devices: DeviceManagerConfig {
+                stale_after,
+                ..config().devices
+            },
+            ..config()
+        },
+    )
+}
+
+/// Xbox 360 output for the controller `info`, with `cfg` (output forced on).
+fn xbox_engine_custom(
+    installed: Arc<std::sync::atomic::AtomicBool>,
+    stall_ms: Arc<AtomicU64>,
+    info: HidDeviceInfo,
+    cfg: EngineConfig,
+) -> (MockHidBackend, Engine, PadLog) {
     let backend = MockHidBackend::new();
-    backend.plug(usb_info());
+    backend.plug(info);
     let log = PadLog::default();
     let factory_log = log.clone();
     let e = Engine::start(
@@ -1461,11 +1488,7 @@ fn xbox_engine_stalling(
         }),
         EngineConfig {
             initial_output: VirtualOutputKind::Xbox360,
-            devices: DeviceManagerConfig {
-                stale_after,
-                ..config().devices
-            },
-            ..config()
+            ..cfg
         },
     );
     wait_status(&e, "connect", |s| s.devices.len() == 1);
@@ -2929,7 +2952,8 @@ fn wait_keep_alives(log: &PadLog, more_than: usize) {
 fn the_last_frame_is_kept_alive_while_no_reports_arrive() {
     let (backend, _e, log) = passthrough_xbox();
     expect_pad(&backend, &log, &held(0, 0x20), pad(xusb::A), "Cross held");
-    // The controller goes quiet: no new virtual reports, only keep-alives.
+    // The controller goes quiet: no new virtual reports, only keep-alives
+    // (until the silence limit; see the X18 tests at the end of this file).
     let (reports, alive) = (log.all().len(), log.keep_alives());
     wait_keep_alives(&log, alive + 3);
     assert_eq!(log.all().len(), reports, "keep-alives are not new reports");
@@ -3755,4 +3779,391 @@ fn the_start_up_profile_has_its_macros_from_the_first_report() {
         out.buttons.west && out.buttons.south,
         "settings and macro both active from the start"
     );
+}
+
+// ---- X18: a controller that stays connected but stops sending ----------------
+
+const SILENCE_WARNING: &str = "sent no input for";
+const SILENCE_RECOVERY: &str = "sending input again";
+
+/// Xbox 360 output with the real silence limit, for the controller `info`.
+fn silent_engine_on(info: HidDeviceInfo) -> (MockHidBackend, Engine, PadLog) {
+    let (backend, e, log) = xbox_engine_custom(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        Default::default(),
+        info,
+        EngineConfig {
+            silent_input_limit: SILENT_INPUT_LIMIT,
+            ..config()
+        },
+    );
+    log.wait("virtual controller", |p| p.contains(&Pad::Connect(1)));
+    (backend, e, log)
+}
+
+/// Waits for the silence fail-safe's warning; returns the time since `since`.
+fn wait_silence_failsafe(e: &Engine, since: Instant) -> Duration {
+    let deadline = since + Duration::from_secs(5);
+    loop {
+        if log_count(e, SILENCE_WARNING) > 0 {
+            return since.elapsed();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the silence fail-safe never engaged"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// R3 held, the Repeat While Held "jump" macro pressing A, then silence.
+/// Returns the moment just before the last report was sent.
+fn silent_mid_macro(backend: &MockHidBackend, e: &Engine, log: &PadLog) -> Instant {
+    e.set_macros(vec![jump_macro(PlaybackMode::RepeatWhileHeld)]);
+    backend.push_report(PATH, report(&[]));
+    let since = Instant::now();
+    backend.push_report(PATH, report(&[R3]));
+    log.wait("A held by the macro", |_| {
+        last_report(log, 1).is_some_and(|r| has(&r, xusb::A))
+    });
+    since
+}
+
+#[test]
+fn silence_stops_repeat_while_held_and_releases_everything() {
+    let (backend, e, log) = silent_engine_on(usb_info());
+    let since = silent_mid_macro(&backend, &e, &log);
+
+    let after = wait_silence_failsafe(&e, since);
+    assert!(after >= SILENT_INPUT_LIMIT, "engaged too early: {after:?}");
+    assert!(
+        after < SILENT_INPUT_LIMIT + Duration::from_secs(1),
+        "engaged too late: {after:?}"
+    );
+    let s = wait_status(&e, "macro stopped", |s| {
+        s.devices[0].playing_macros.is_empty()
+    });
+    assert_eq!(s.devices[0].processed, Some(ControllerState::default()));
+    log.wait("neutral frame", |_| {
+        last_report(&log, 1) == Some(XusbReport::default())
+    });
+
+    // The silence continues: the neutral frame is kept alive, nothing is
+    // pressed again, the warning is logged once, and nothing disconnects.
+    let before = log.all().len();
+    let alive = log.keep_alives();
+    wait_keep_alives(&log, alive + 5);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(log.all()[before..]
+        .iter()
+        .all(|p| matches!(p, Pad::Report(1, r) if *r == XusbReport::default())));
+    assert_eq!(last_report(&log, 1), Some(XusbReport::default()));
+    assert_eq!(log_count(&e, SILENCE_WARNING), 1);
+    assert_eq!(log.live(), 1, "the virtual controller stays connected");
+    assert_eq!(
+        e.status().devices.len(),
+        1,
+        "the controller stays connected"
+    );
+}
+
+#[test]
+fn silence_releases_a_button_the_player_was_holding() {
+    let (backend, e, log) = silent_engine_on(usb_info());
+    e.set_processing(ProcessingConfig::passthrough());
+    let since = Instant::now();
+    expect_pad(&backend, &log, &held(0, 0x20), pad(xusb::A), "Cross held");
+
+    let after = wait_silence_failsafe(&e, since);
+    assert!(after >= SILENT_INPUT_LIMIT, "engaged too early: {after:?}");
+    log.wait("Cross released", |_| {
+        log.reports().last() == Some(&XusbReport::default())
+    });
+    let alive = log.keep_alives();
+    wait_keep_alives(&log, alive + 3);
+    assert_eq!(log.reports().last(), Some(&XusbReport::default()));
+}
+
+#[test]
+fn gaps_shorter_than_the_limit_never_interrupt_a_macro() {
+    let (backend, e, log) = silent_engine_on(usb_info());
+    silent_mid_macro(&backend, &e, &log);
+    // About a second of reports 120 ms apart: slow, but under the limit.
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(120));
+        backend.push_report(PATH, report(&[R3]));
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(log_count(&e, SILENCE_WARNING), 0);
+    assert_eq!(
+        e.status().devices[0].playing_macros,
+        vec!["jump".to_owned()]
+    );
+}
+
+#[test]
+fn input_resumes_after_silence_but_a_held_trigger_needs_a_fresh_press() {
+    let (backend, e, log) = silent_engine_on(usb_info());
+    let since = silent_mid_macro(&backend, &e, &log);
+    wait_silence_failsafe(&e, since);
+    wait_status(&e, "macro stopped", |s| {
+        s.devices[0].playing_macros.is_empty()
+    });
+
+    // Reports return with R3 still held: processed, but the macro stays off.
+    backend.push_report(PATH, report(&[R3]));
+    let s = wait_status(&e, "report after the silence", |s| {
+        s.devices[0].total_reports == 3
+    });
+    assert!(
+        s.devices[0].playing_macros.is_empty(),
+        "a trigger still held must not restart the macro"
+    );
+    assert_eq!(log_count(&e, SILENCE_RECOVERY), 1);
+    assert!(last_report(&log, 1).is_some_and(|r| !has(&r, xusb::A)));
+
+    // Release and press again: the macro plays.
+    backend.push_report(PATH, report(&[]));
+    backend.push_report(PATH, report(&[R3]));
+    wait_status(&e, "fresh press restarts the macro", |s| {
+        s.devices[0].playing_macros == vec!["jump".to_owned()]
+    });
+}
+
+#[test]
+fn a_bluetooth_basic_stream_is_never_treated_as_silent() {
+    // The DualSense's Bluetooth basic report has no report counter and its
+    // pacing is not verified, so a pause in it must change nothing.
+    let (backend, e, log) = silent_engine_on(bt_info());
+    e.set_processing(ProcessingConfig::passthrough());
+    backend.push_report(BT_PATH, held(0, 0x20).bluetooth_basic_report());
+    log.wait("Cross held", |_| {
+        log.reports().last() == Some(&pad(xusb::A))
+    });
+    std::thread::sleep(SILENT_INPUT_LIMIT * 2);
+    assert_eq!(log_count(&e, SILENCE_WARNING), 0);
+    assert_eq!(log.reports().last(), Some(&pad(xusb::A)));
+}
+
+// ---- PC sleep: virtual controllers are removed before and re-created after ----
+//
+// Hands-on H1 (2026-11-29, Windows 11, ViGEmBus 1.21.442.0): a virtual Xbox 360
+// controller that existed while the PC slept refused every report after
+// wake-up (Windows error 5) and was never removed, even after NEXUS exited.
+
+const SLEEP_DONE: &str = "Windows is going to sleep: virtual controllers removed";
+const SLEEP_TIMEOUT_WARNING: &str = "were not removed within";
+const WAKE_UP: &str = "Windows woke up";
+const WAKE_UP_FALLBACK: &str = "No wake-up notice from Windows";
+
+/// Index of the first `Disconnect(pad)` in the log.
+fn disconnect_at(log: &PadLog, pad: u64) -> Option<usize> {
+    log.all().iter().position(|p| *p == Pad::Disconnect(pad))
+}
+
+/// The last report sent to `pad` before it was disconnected.
+fn last_report_before_disconnect(log: &PadLog, pad: u64) -> Option<XusbReport> {
+    let all = log.all();
+    let end = disconnect_at(log, pad)?;
+    all[..end].iter().rev().find_map(|p| match p {
+        Pad::Report(h, r) if *h == pad => Some(*r),
+        _ => None,
+    })
+}
+
+#[test]
+fn sleep_removes_the_virtual_controller_and_wake_up_creates_it_again() {
+    let (backend, e, log) = xbox_engine();
+    e.set_processing(ProcessingConfig::passthrough());
+    expect_pad(&backend, &log, &held(0, 0x20), pad(xusb::A), "Cross held");
+
+    let started = Instant::now();
+    assert!(e.prepare_for_sleep(Duration::from_secs(2)), "all removed");
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "removal took {:?}",
+        started.elapsed()
+    );
+    assert!(disconnect_at(&log, 1).is_some(), "removed before returning");
+    assert_eq!(
+        last_report_before_disconnect(&log, 1),
+        Some(XusbReport::default()),
+        "neutral before removal: Cross must not stay held"
+    );
+    let s = e.status();
+    assert_eq!(s.devices[0].output.active, None);
+    assert_eq!(
+        s.requested_output,
+        VirtualOutputKind::Xbox360,
+        "the requested mode is kept"
+    );
+    assert_eq!(log_count(&e, SLEEP_DONE), 1);
+
+    // Reports while the PC is going to sleep never create a controller.
+    pump_at_250hz(&backend, &[CROSS], 25);
+    assert_eq!(log.live(), 0);
+    assert!(!log.all().contains(&Pad::Connect(2)));
+
+    e.resume_after_sleep();
+    backend.push_report(PATH, report(&[]));
+    log.wait("re-created after wake-up", |p| p.contains(&Pad::Connect(2)));
+    assert_eq!(log.live(), 1, "exactly one virtual controller");
+    assert_eq!(log_count(&e, WAKE_UP), 1);
+    expect_pad(
+        &backend,
+        &log,
+        &held(0, 0x20),
+        pad(xusb::A),
+        "works after wake-up",
+    );
+    assert_eq!(last_report(&log, 2), Some(pad(xusb::A)));
+
+    // A second wake-up notice (Windows can send two) changes nothing.
+    e.resume_after_sleep();
+    pump_at_250hz(&backend, &[CROSS], 10);
+    assert_eq!(log.live(), 1);
+    assert_eq!(log_count(&e, WAKE_UP), 1);
+}
+
+#[test]
+fn a_macro_playing_at_sleep_is_released_and_needs_a_fresh_press_after_wake_up() {
+    let (backend, e, log) = xbox_engine();
+    e.set_macros(vec![jump_macro(PlaybackMode::RepeatWhileHeld)]);
+    backend.push_report(PATH, report(&[]));
+    backend.push_report(PATH, report(&[R3]));
+    log.wait("A held by the macro", |_| {
+        last_report(&log, 1).is_some_and(|r| has(&r, xusb::A))
+    });
+
+    assert!(e.prepare_for_sleep(Duration::from_secs(2)));
+    assert_eq!(
+        last_report_before_disconnect(&log, 1),
+        Some(XusbReport::default()),
+        "the macro's A is released before removal"
+    );
+    let s = e.status();
+    assert!(s.devices[0].playing_macros.is_empty(), "macro stopped");
+    assert_eq!(s.devices[0].processed, Some(ControllerState::default()));
+
+    // Wake-up with R3 still held: a controller again, but no macro.
+    e.resume_after_sleep();
+    pump_at_250hz(&backend, &[R3], 25);
+    log.wait("re-created", |p| p.contains(&Pad::Connect(2)));
+    assert!(
+        e.status().devices[0].playing_macros.is_empty(),
+        "a trigger held through the sleep must not restart the macro"
+    );
+    assert!(last_report(&log, 2).is_none_or(|r| !has(&r, xusb::A)));
+
+    // Release and press again: the macro plays on the new controller.
+    backend.push_report(PATH, report(&[]));
+    backend.push_report(PATH, report(&[R3]));
+    log.wait("A from a fresh press", |_| {
+        last_report(&log, 2).is_some_and(|r| has(&r, xusb::A))
+    });
+}
+
+#[test]
+fn a_controller_reconnecting_during_sleep_gets_its_virtual_controller_after_wake_up() {
+    let (backend, e, log) = xbox_engine();
+    assert!(e.prepare_for_sleep(Duration::from_secs(2)));
+    assert_eq!(log.live(), 0);
+
+    // Windows may re-enumerate the USB controller around a sleep.
+    backend.unplug(PATH);
+    wait_status(&e, "unplugged", |s| s.devices.is_empty());
+    backend.plug(usb_info());
+    wait_status(&e, "reconnected", |s| s.devices.len() == 1);
+    pump_at_250hz(&backend, &[], 25);
+    // Each controller session has its own driver connection (numbered from
+    // 1), so count connections instead of matching a number.
+    assert_eq!(
+        connects(&log.all()),
+        1,
+        "no virtual controller while asleep"
+    );
+
+    e.resume_after_sleep();
+    pump_at_250hz(&backend, &[], 5);
+    log.wait("re-created", |p| connects(p) == 2);
+    assert_eq!(log.live(), 1);
+}
+
+#[test]
+fn virtual_output_comes_back_by_itself_if_no_wake_up_notice_arrives() {
+    let fallback = Duration::from_millis(300);
+    let (backend, e, log) = xbox_engine_custom(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        Default::default(),
+        usb_info(),
+        EngineConfig {
+            sleep_resume_fallback: fallback,
+            ..config()
+        },
+    );
+    log.wait("virtual controller", |p| p.contains(&Pad::Connect(1)));
+    let slept = Instant::now();
+    assert!(e.prepare_for_sleep(Duration::from_secs(2)));
+
+    // Reports keep arriving (the sleep never happened, or its wake-up
+    // notice was lost): output stays off until the fallback, then returns.
+    while !log.all().contains(&Pad::Connect(2)) {
+        assert!(
+            slept.elapsed() < fallback + Duration::from_secs(5),
+            "output never came back"
+        );
+        backend.push_report(PATH, report(&[]));
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(
+        slept.elapsed() >= fallback,
+        "resumed too early: {:?}",
+        slept.elapsed()
+    );
+    assert_eq!(log_count(&e, WAKE_UP_FALLBACK), 1);
+    assert_eq!(log.live(), 1);
+}
+
+#[test]
+fn a_hung_driver_call_cannot_hold_up_sleep_beyond_the_timeout() {
+    let stall = Arc::new(AtomicU64::new(0));
+    let (backend, e, log) = xbox_engine_stalling(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        stall.clone(),
+        config().devices.stale_after,
+    );
+    log.wait("virtual controller", |p| p.contains(&Pad::Connect(1)));
+    backend.push_report(PATH, report(&[]));
+    stall.store(u64::MAX, Ordering::SeqCst); // the next update never returns
+    backend.push_report(PATH, report(&[CROSS]));
+    std::thread::sleep(Duration::from_millis(30));
+
+    let timeout = Duration::from_millis(200);
+    let started = Instant::now();
+    assert!(!e.prepare_for_sleep(timeout), "reported as not removed");
+    let took = started.elapsed();
+    assert!(took >= timeout, "returned early: {took:?}");
+    assert!(
+        took < timeout + Duration::from_millis(500),
+        "held up sleep: {took:?}"
+    );
+    assert_eq!(log_count(&e, SLEEP_TIMEOUT_WARNING), 1);
+
+    // The driver recovers: the controller is still removed, and wake-up
+    // brings exactly one back.
+    stall.store(0, Ordering::SeqCst);
+    log.wait("removed late", |p| p.contains(&Pad::Disconnect(1)));
+    e.resume_after_sleep();
+    pump_at_250hz(&backend, &[], 5);
+    log.wait("re-created", |p| p.contains(&Pad::Connect(2)));
+    assert_eq!(log.live(), 1);
+}
+
+#[test]
+fn sleep_without_virtual_output_returns_at_once() {
+    let (_backend, e) = connected_engine();
+    let started = Instant::now();
+    assert!(e.prepare_for_sleep(Duration::from_secs(2)));
+    assert!(started.elapsed() < Duration::from_millis(100));
+    e.resume_after_sleep();
 }

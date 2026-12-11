@@ -131,6 +131,9 @@ fn handler_for(output: VirtualOutputKind) -> (Engine, Box<dyn SessionHandler>, A
         EngineConfig {
             initial_output: output,
             hotplug: false,
+            // Idle ticks here simulate a pause with a macro playing; keep it
+            // playing however long the measurement takes (not an X18 test).
+            silent_input_limit: Duration::from_secs(3600),
             ..Default::default()
         },
     );

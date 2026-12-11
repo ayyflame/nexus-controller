@@ -47,6 +47,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE,
     OPEN_EXISTING,
 };
+use windows_sys::Win32::System::Power::{
+    PowerRegisterSuspendResumeNotification, PowerUnregisterSuspendResumeNotification,
+    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY,
+};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateWaitableTimerExW, GetCurrentThread, SetThreadPriority, SetWaitableTimer,
     WaitForMultipleObjects, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
@@ -54,6 +58,9 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::System::IO::{
     CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DEVICE_NOTIFY_CALLBACK, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
 };
 
 /// `HID_OUT_CTL_CODE(100)`: CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_OUT_DIRECT, FILE_ANY_ACCESS).
@@ -743,6 +750,79 @@ pub(crate) fn raise_current_thread_priority() -> bool {
 pub(crate) fn current_thread_priority() -> i32 {
     // SAFETY: GetCurrentThread returns a pseudo-handle valid for this thread.
     unsafe { windows_sys::Win32::System::Threading::GetThreadPriority(GetCurrentThread()) }
+}
+
+// ---- Sleep and wake-up notifications ---------------------------------------
+
+/// Registration for suspend/resume notifications.
+///
+/// The callback (a `Box<PowerCallback>`, the OS context) and the subscribe
+/// parameters are leaked on purpose and never freed: Windows does not
+/// document that unregistering waits for a callback that is already running
+/// (a suspend callback may block for a while), so freeing them could race
+/// with it. That is two small allocations per engine, normally once.
+pub(crate) struct PowerNotificationHandle {
+    handle: HPOWERNOTIFY,
+}
+
+// SAFETY: the handle is only used to unregister, which may happen on any thread.
+unsafe impl Send for PowerNotificationHandle {}
+
+unsafe extern "system" fn on_power(
+    context: *const c_void,
+    kind: u32,
+    _setting: *const c_void,
+) -> u32 {
+    let event = match kind {
+        PBT_APMSUSPEND => crate::power::PowerEvent::Suspend,
+        PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => crate::power::PowerEvent::Resume,
+        _ => return 0,
+    };
+    // SAFETY: `context` is the leaked boxed callback, never freed.
+    let callback = unsafe { &*(context as *const crate::power::PowerCallback) };
+    // Never unwind into the OS.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(event)));
+    0 // ERROR_SUCCESS
+}
+
+impl PowerNotificationHandle {
+    pub(crate) fn register(callback: crate::power::PowerCallback) -> Result<Self, String> {
+        let context = Box::into_raw(Box::new(callback));
+        let params = Box::into_raw(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+            Callback: Some(on_power),
+            Context: context as *mut c_void,
+        }));
+        let mut handle: *mut c_void = null_mut();
+        // SAFETY: with DEVICE_NOTIFY_CALLBACK the recipient is a pointer to the
+        // subscribe parameters; they and the context are never freed.
+        let err = unsafe {
+            PowerRegisterSuspendResumeNotification(
+                DEVICE_NOTIFY_CALLBACK,
+                params as HANDLE,
+                &mut handle,
+            )
+        };
+        if err != 0 {
+            // SAFETY: registration failed, so the OS never saw either pointer.
+            unsafe {
+                drop(Box::from_raw(params));
+                drop(Box::from_raw(context));
+            }
+            return Err(format!(
+                "PowerRegisterSuspendResumeNotification failed (Windows error {err})"
+            ));
+        }
+        Ok(Self {
+            handle: handle as HPOWERNOTIFY,
+        })
+    }
+}
+
+impl Drop for PowerNotificationHandle {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from a successful registration.
+        unsafe { PowerUnregisterSuspendResumeNotification(self.handle) };
+    }
 }
 
 #[cfg(test)]

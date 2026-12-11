@@ -12,6 +12,7 @@
 pub mod backend;
 pub mod hotplug;
 pub mod manager;
+pub mod power;
 pub mod session;
 pub mod tracker;
 
@@ -24,5 +25,6 @@ pub mod mock;
 pub use backend::{composite_parent, platform_backend, HidBackend, UnsupportedBackend};
 pub use hotplug::{watch_hid_devices, HotplugCallback, HotplugGuard};
 pub use manager::{DeviceManager, DeviceManagerConfig, ScannedDevice};
+pub use power::{watch_sleep, PowerCallback, PowerEvent, PowerGuard};
 pub use session::{SessionHandler, SessionHandlerFactory, CAUGHT_UP_WAIT, STALE_INPUT_AFTER};
 pub use tracker::{Candidate, ConnectionTracker, TrackerAction};

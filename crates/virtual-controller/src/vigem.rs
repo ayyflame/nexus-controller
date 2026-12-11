@@ -27,6 +27,7 @@ use vigem_client::{
     Xbox360Wired,
 };
 
+use crate::ds4_ready;
 use crate::translate::{to_ds4, to_xusb, Ds4Report};
 use crate::{BackendStatus, OutputError, VirtualControllerBackend, VirtualDeviceHandle};
 
@@ -206,9 +207,15 @@ impl VirtualControllerBackend for ViGEmBackend {
                 target.wait_ready().map_err(backend)?;
                 // A HID device: Windows reads the current report whenever it
                 // asks, so one neutral report sets a known state (no
-                // XInput-style priming is needed).
+                // XInput-style priming is needed). The driver can refuse it
+                // with 259 for a few ms after wait_ready(): see ds4_ready.
                 let neutral = DS4Report::default();
-                target.update(&neutral).map_err(backend)?;
+                ds4_ready::send_first_report(
+                    || target.update(&neutral),
+                    |e| *e == VigemError::WinError(ds4_ready::ERROR_NO_MORE_ITEMS),
+                    &mut ds4_ready::SystemClock::start(),
+                )
+                .map_err(backend)?;
                 Pad::Ds4 {
                     target,
                     last: neutral,

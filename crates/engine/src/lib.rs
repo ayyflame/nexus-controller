@@ -62,7 +62,32 @@ pub struct EngineConfig {
     pub macros: Vec<Macro>,
     /// Scan interval used as a safety net while notifications are active.
     pub hotplug_fallback_interval: Duration,
+    /// A connected controller that sends nothing for this long is treated as
+    /// silent: macros stop and the virtual controller is set to neutral.
+    /// See [`SILENT_INPUT_LIMIT`].
+    pub silent_input_limit: Duration,
+    /// Register for the OS's sleep and wake-up notifications (Windows), so
+    /// virtual controllers are removed before the PC sleeps and created
+    /// again after it wakes up. See [`Engine::prepare_for_sleep`].
+    pub sleep_notifications: bool,
+    /// If no wake-up notice follows a sleep notice, virtual output resumes
+    /// on the first controller report this long after the sleep notice.
+    /// See [`SLEEP_RESUME_FALLBACK`].
+    pub sleep_resume_fallback: Duration,
 }
+
+/// How long to wait for a wake-up notice before resuming virtual output on
+/// its own. Windows sends one for every wake-up, and also when a sleep is
+/// cancelled, so this only matters if that notice is lost. A report arriving
+/// this long after the sleep notice means the PC is running again.
+pub const SLEEP_RESUME_FALLBACK: Duration = Duration::from_secs(10);
+
+/// How long the OS sleep notification waits for every virtual controller to
+/// be removed ([`Engine::prepare_for_sleep`]). Windows gives an application
+/// about two seconds to handle the sleep notice.
+pub const SLEEP_PREPARE_TIMEOUT: Duration = Duration::from_millis(1500);
+
+const WOKE_UP: &str = "Windows woke up: creating the virtual controller again.";
 
 impl Default for EngineConfig {
     fn default() -> Self {
@@ -75,6 +100,9 @@ impl Default for EngineConfig {
             processing: ProcessingConfig::default(),
             macros: Vec::new(),
             hotplug_fallback_interval: Duration::from_secs(5),
+            silent_input_limit: SILENT_INPUT_LIMIT,
+            sleep_notifications: true,
+            sleep_resume_fallback: SLEEP_RESUME_FALLBACK,
         }
     }
 }
@@ -362,6 +390,16 @@ struct Shared {
     output_backend_status: Mutex<BackendStatus>,
     supported_outputs: Vec<VirtualOutputKind>,
     output_factory: OutputBackendFactory,
+    /// [`EngineConfig::silent_input_limit`].
+    silent_input_limit: Duration,
+    /// True from a sleep notice until the wake-up: every controller's
+    /// virtual output is off (the requested mode is kept for afterwards).
+    /// Read lock-free on every report.
+    sleeping: std::sync::atomic::AtomicBool,
+    /// When the current sleep notice arrived (for the fallback).
+    sleep_started: Mutex<Option<Instant>>,
+    /// [`EngineConfig::sleep_resume_fallback`].
+    sleep_resume_fallback: Duration,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -388,6 +426,81 @@ impl Shared {
             self.bump();
         }
     }
+
+    /// The output each controller should have now: the requested mode, or
+    /// none while the PC is going to sleep or asleep.
+    fn effective_output(&self) -> VirtualOutputKind {
+        if self.sleeping.load(Ordering::Acquire) {
+            VirtualOutputKind::Disabled
+        } else {
+            *lock(&self.requested_output)
+        }
+    }
+
+    /// See [`Engine::prepare_for_sleep`].
+    fn enter_sleep(&self, timeout: Duration) -> bool {
+        if !self.sleeping.swap(true, Ordering::AcqRel) {
+            *lock(&self.sleep_started) = Some(Instant::now());
+            self.output_generation.fetch_add(1, Ordering::AcqRel);
+            self.bump();
+        }
+        let deadline = Instant::now().checked_add(timeout);
+        loop {
+            let remaining = lock(&self.devices)
+                .values()
+                .filter(|d| d.output.active.is_some())
+                .count();
+            if remaining == 0 {
+                self.log(
+                    LogLevel::Info,
+                    "output",
+                    "Windows is going to sleep: virtual controllers removed, so none can be \
+                     left behind. They come back after wake-up.",
+                );
+                return true;
+            }
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                self.log(
+                    LogLevel::Warn,
+                    "output",
+                    format!(
+                        "Windows is going to sleep, but {remaining} virtual controller(s) were not \
+                         removed within {} ms. After wake-up one may stay behind as an extra \
+                         controller until Windows restarts.",
+                        timeout.as_millis()
+                    ),
+                );
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// See [`Engine::resume_after_sleep`].
+    fn leave_sleep(&self, message: &str) {
+        if self.sleeping.swap(false, Ordering::AcqRel) {
+            *lock(&self.sleep_started) = None;
+            self.output_generation.fetch_add(1, Ordering::AcqRel);
+            self.bump();
+            self.log(LogLevel::Info, "output", message);
+        }
+    }
+
+    /// Called on every report: resumes output if no wake-up notice came
+    /// (see [`SLEEP_RESUME_FALLBACK`]). Lock-free unless a sleep is pending.
+    fn check_sleep_fallback(&self) {
+        if !self.sleeping.load(Ordering::Acquire) {
+            return;
+        }
+        let overdue =
+            lock(&self.sleep_started).is_some_and(|t| t.elapsed() >= self.sleep_resume_fallback);
+        if overdue {
+            self.leave_sleep(
+                "No wake-up notice from Windows after the sleep notice, but the controller is \
+                 sending input: virtual output resumed.",
+            );
+        }
+    }
 }
 
 pub struct Engine {
@@ -395,6 +508,8 @@ pub struct Engine {
     hid: Arc<dyn HidBackend>,
     control: Sender<Control>,
     hotplug: Mutex<Option<nexus_device_manager::HotplugGuard>>,
+    /// Sleep and wake-up notifications (see [`Engine::prepare_for_sleep`]).
+    power: Mutex<Option<nexus_device_manager::PowerGuard>>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
     /// Signalled when the supervisor has released every controller.
     stopped: Mutex<Option<Receiver<()>>>,
@@ -460,6 +575,10 @@ impl Engine {
             output_backend_status: Mutex::new(probe.status()),
             supported_outputs: nexus_virtual_controller::supported_kinds(probe.as_ref()),
             output_factory: output_factory.clone(),
+            silent_input_limit: config.silent_input_limit,
+            sleeping: std::sync::atomic::AtomicBool::new(false),
+            sleep_started: Mutex::new(None),
+            sleep_resume_fallback: config.sleep_resume_fallback,
         });
         drop(probe);
 
@@ -516,6 +635,32 @@ impl Engine {
             .hotplug_active
             .store(hotplug.is_some(), Ordering::Release);
 
+        // Remove virtual controllers before the PC sleeps: ViGEmBus keeps a
+        // controller that existed during sleep as a phantom after wake-up.
+        let power = if config.sleep_notifications {
+            let power_shared = shared.clone();
+            match nexus_device_manager::watch_sleep(Arc::new(move |event| match event {
+                nexus_device_manager::PowerEvent::Suspend => {
+                    power_shared.enter_sleep(SLEEP_PREPARE_TIMEOUT);
+                }
+                nexus_device_manager::PowerEvent::Resume => {
+                    power_shared.leave_sleep(WOKE_UP);
+                }
+            })) {
+                Ok(guard) => Some(guard),
+                Err(e) => {
+                    shared.log(
+                        LogLevel::Info,
+                        "output",
+                        format!("Sleep notifications unavailable: {e}"),
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let sup_shared = shared.clone();
         let hid_for_engine = hid.clone();
         let (stopped_tx, stopped) = channel();
@@ -533,6 +678,7 @@ impl Engine {
             hid: hid_for_engine,
             control,
             hotplug: Mutex::new(hotplug),
+            power: Mutex::new(power),
             supervisor: Mutex::new(Some(supervisor)),
             stopped: Mutex::new(Some(stopped)),
         }
@@ -822,6 +968,32 @@ impl Engine {
         );
     }
 
+    /// Removes every virtual controller because the PC is about to sleep,
+    /// and keeps them off until [`Engine::resume_after_sleep`]. Macros are
+    /// stopped first (a trigger still held afterwards needs a fresh press);
+    /// each virtual controller gets a neutral report before it is removed.
+    /// The requested output mode is kept.
+    ///
+    /// Waits up to `timeout` for every controller's reader thread to remove
+    /// its virtual controller and returns whether all were removed. Called
+    /// by the OS notification when [`EngineConfig::sleep_notifications`] is
+    /// on.
+    ///
+    /// Why: measured on Windows 11 with ViGEmBus 1.21.442.0, a virtual
+    /// controller that exists while the PC sleeps refuses every report after
+    /// wake-up (Windows error 5) and is never removed, even after NEXUS
+    /// exits, so games see a phantom controller until Windows restarts.
+    pub fn prepare_for_sleep(&self, timeout: Duration) -> bool {
+        self.shared.enter_sleep(timeout)
+    }
+
+    /// Creates the virtual controllers again after a sleep (each controller
+    /// on its next report or idle tick). Does nothing if no sleep was
+    /// prepared.
+    pub fn resume_after_sleep(&self) {
+        self.shared.leave_sleep(WOKE_UP);
+    }
+
     /// Whether this build can create `kind` (once its driver is ready).
     /// `Disabled` is always possible.
     pub fn supports_output(&self, kind: VirtualOutputKind) -> bool {
@@ -959,6 +1131,7 @@ impl Engine {
     pub fn shutdown_within(&self, timeout: Duration) -> bool {
         // Stop OS notifications first so none arrive during shutdown.
         *lock(&self.hotplug) = None;
+        *lock(&self.power) = None;
         let Some(handle) = lock(&self.supervisor).take() else {
             return true;
         };
@@ -1122,6 +1295,21 @@ fn handle_device_event(shared: &Shared, event: DeviceEvent) {
 /// report never interrupts output.
 pub const UNREADABLE_REPORT_LIMIT: u32 = 8;
 
+/// How long a connected controller may send nothing before the output is
+/// made safe (macros stopped, neutral frame), like an unplug but with the
+/// controller still connected (Phase 7 row X18: sleep, a stuck USB or driver
+/// stack, another program blocking reads). A DualSense on USB reports every
+/// 4 ms: measured on Windows 11, 21,224 reports with a largest gap of 4.8 ms.
+/// 250 ms is over 50 times that, so normal input is never interrupted, and
+/// it is detected on the next idle tick (at most `read_timeout` later).
+///
+/// Only applies while the last valid report came from a continuously
+/// streamed format (one with a hardware report counter): DualSense USB and
+/// Bluetooth extended, DualShock 4. The DualSense's Bluetooth basic report
+/// has no counter and its pacing is not verified, so it is never treated as
+/// silent.
+pub const SILENT_INPUT_LIMIT: Duration = Duration::from_millis(250);
+
 struct EngineSessionHandler {
     shared: Arc<Shared>,
     id: DeviceId,
@@ -1139,6 +1327,12 @@ struct EngineSessionHandler {
     unreadable_run: u32,
     /// True while the output is held safe because of unreadable reports.
     unreadable_failsafe: bool,
+    /// When the last report (valid or not) arrived.
+    last_report_at: Option<Instant>,
+    /// The last valid report came from a continuously streamed format.
+    continuous_stream: bool,
+    /// True while the output is held safe because the controller is silent.
+    silent_failsafe: bool,
     output: VirtualOutputManager,
     output_generation: u64,
     rate: RateCounter,
@@ -1313,8 +1507,8 @@ fn new_session_handler(
     device: &ConnectedDevice,
 ) -> Box<dyn SessionHandler> {
     let mut output = VirtualOutputManager::new(output_factory());
-    let requested = *lock(&shared.requested_output);
     let generation = shared.output_generation.load(Ordering::Acquire);
+    let requested = shared.effective_output();
     let ds4_refusal = ds4_output_refusal(device);
     if ds4_refusal.is_some() {
         shared.log(
@@ -1386,6 +1580,9 @@ fn new_session_handler(
         last_physical: None,
         unreadable_run: 0,
         unreadable_failsafe: false,
+        last_report_at: None,
+        continuous_stream: false,
+        silent_failsafe: false,
         output,
         output_generation: generation,
         rate: RateCounter::new(Duration::from_secs(1)),
@@ -1543,6 +1740,54 @@ impl EngineSessionHandler {
         true
     }
 
+    /// Fail-safe for a controller that stays connected but stops sending
+    /// reports (X18). Without it, idle ticks keep running macros from the
+    /// last physical state (a Repeat While Held trigger counts as still held)
+    /// and keep-alives keep the last frame pressed, indefinitely.
+    ///
+    /// After [`EngineConfig::silent_input_limit`] with no report from a
+    /// continuously streamed format, every macro is stopped and one neutral
+    /// frame is sent; the virtual controller stays connected and the neutral
+    /// frame is kept alive. The next report resumes normal processing; a
+    /// trigger still held needs a release and a fresh press (`stop_all`
+    /// latches every macro). Logged once per silence.
+    fn track_silence(&mut self, now: Instant) {
+        if self.silent_failsafe || !self.continuous_stream {
+            return;
+        }
+        let Some(last) = self.last_report_at else {
+            return;
+        };
+        let silent_for = now.saturating_duration_since(last);
+        if silent_for < self.shared.silent_input_limit {
+            return;
+        }
+        self.silent_failsafe = true;
+        self.macros.stop_all();
+        // Published below; consume the change so the idle tick does not send
+        // a second neutral frame for it.
+        self.macros.take_playing_changed();
+        self.output.submit_neutral();
+        if let Some(event) = self.output.take_event() {
+            self.on_output_event(event);
+        }
+        self.shared.update_device(&self.id, |s| {
+            s.processed = Some(ControllerState::default());
+            s.playing_macros.clear();
+            s.macro_runs.clear();
+        });
+        self.shared.log(
+            LogLevel::Warn,
+            "device",
+            format!(
+                "The controller is connected but sent no input for {} ms. \
+                 Macros were stopped and the virtual controller was set to neutral \
+                 until input returns.",
+                silent_for.as_millis()
+            ),
+        );
+    }
+
     fn feed_gyro_calibration(&self, physical: &ControllerState) {
         if !self.shared.gyro_calibrating.load(Ordering::Acquire) {
             return;
@@ -1617,7 +1862,22 @@ impl EngineSessionHandler {
             return;
         }
         self.output_generation = generation;
-        let requested = *lock(&self.shared.requested_output);
+        let requested = self.shared.effective_output();
+        if requested == VirtualOutputKind::Disabled
+            && self.shared.sleeping.load(Ordering::Acquire)
+            && self.output.active_kind().is_some()
+        {
+            // Going to sleep: release every macro press before the virtual
+            // controller goes away. A trigger still held after wake-up needs
+            // a fresh press.
+            self.macros.stop_all();
+            self.macros.take_playing_changed();
+            self.shared.update_device(&self.id, |s| {
+                s.processed = Some(ControllerState::default());
+                s.playing_macros.clear();
+                s.macro_runs.clear();
+            });
+        }
         request_output(
             &self.shared,
             &mut self.output,
@@ -1632,6 +1892,19 @@ impl EngineSessionHandler {
 impl SessionHandler for EngineSessionHandler {
     fn on_report(&mut self, raw: &[u8], parsed: Result<ControllerState, ReportError>) {
         let now = Instant::now();
+        self.last_report_at = Some(now);
+        self.shared.check_sleep_fallback();
+        if self.silent_failsafe {
+            // Input is back. This report is processed normally below; the
+            // macros stopped by the fail-safe need a fresh trigger press.
+            self.silent_failsafe = false;
+            self.shared.log(
+                LogLevel::Info,
+                "device",
+                "The controller is sending input again; input resumed. \
+                 Press a macro's trigger again to restart it.",
+            );
+        }
         self.sync_output_mode();
         self.sync_settings(parsed.as_ref().ok().copied());
 
@@ -1641,6 +1914,7 @@ impl SessionHandler for EngineSessionHandler {
         let physical = parsed.as_ref().ok().copied();
         let processed = physical.map(|state| {
             self.last_physical = Some(state);
+            self.continuous_stream = state.sequence.is_some();
             self.run_pipeline(&state, Some(now))
         });
         let failsafe_started = self.track_unreadable(physical.is_some());
@@ -1736,9 +2010,12 @@ impl SessionHandler for EngineSessionHandler {
         self.sync_output_mode();
         // Also picks up macro changes, so a new macro is ready before its trigger.
         self.sync_settings(None);
-        self.feedback.update(&self.shared, Instant::now());
-        // Keep macro timing moving even if reports pause briefly.
-        if let Some(physical) = self.last_physical {
+        let now = Instant::now();
+        self.feedback.update(&self.shared, now);
+        self.track_silence(now);
+        // Keep macro timing moving even if reports pause briefly; never while
+        // the controller is silent (its last state is stale).
+        if let Some(physical) = self.last_physical.filter(|_| !self.silent_failsafe) {
             if self.macros.take_playing_changed() {
                 // A reload (e.g. profile switch) stopped a macro while no
                 // reports arrive. The virtual controller still holds the

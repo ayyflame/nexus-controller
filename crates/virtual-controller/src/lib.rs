@@ -23,6 +23,7 @@
 #![deny(unsafe_code)]
 
 pub mod drivers;
+pub mod ds4_ready;
 pub mod translate;
 #[cfg(windows)]
 pub mod vigem;
