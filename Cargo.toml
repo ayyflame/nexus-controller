@@ -29,6 +29,7 @@ nexus-telemetry = { path = "crates/telemetry" }
 nexus-engine = { path = "crates/engine" }
 nexus-app-detect = { path = "crates/app-detect" }
 nexus-updates = { path = "crates/updates" }
+nexus-xinput = { path = "crates/xinput" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

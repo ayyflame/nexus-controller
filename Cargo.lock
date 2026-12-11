@@ -2386,6 +2386,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-xinput"
+version = "0.1.0"
+dependencies = [
+ "nexus-controller-core",
+ "nexus-device-manager",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

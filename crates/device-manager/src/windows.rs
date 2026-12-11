@@ -665,10 +665,16 @@ impl Drop for WindowsHidConnection {
 
 // ---- Device arrival/removal notifications --------------------------------
 
-/// Registration for HID interface notifications. The callback context is a
-/// leaked `Box<HotplugCallback>` that is reclaimed after unregistering.
+/// `GUID_DEVINTERFACE_USB_DEVICE`: every USB device (not interface
+/// function). Watched besides HID so a controller that Windows exposes only
+/// through XInput (the GameSir G7 Pro 8K) is noticed when it arrives.
+const GUID_DEVINTERFACE_USB_DEVICE: GUID = GUID::from_u128(0xA5DCBF10_6530_11D2_901F_00C04FB951ED);
+
+/// Registration for HID and USB device interface notifications. The
+/// callback context is a leaked `Box<HotplugCallback>` that is reclaimed
+/// after unregistering.
 pub(crate) struct NotificationHandle {
-    handle: HCMNOTIFICATION,
+    handles: Vec<HCMNOTIFICATION>,
     context: *mut crate::hotplug::HotplugCallback,
 }
 
@@ -696,31 +702,45 @@ unsafe extern "system" fn on_notification(
 
 impl NotificationHandle {
     pub(crate) fn register(callback: crate::hotplug::HotplugCallback) -> Result<Self, String> {
-        // SAFETY: zeroed POD; fields set below as the API requires.
-        let mut filter: CM_NOTIFY_FILTER = unsafe { zeroed() };
-        filter.cbSize = size_of::<CM_NOTIFY_FILTER>() as u32;
-        filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
-        // SAFETY: writes the HID interface class GUID into the union.
-        unsafe { HidD_GetHidGuid(&mut filter.u.DeviceInterface.ClassGuid) };
+        // SAFETY: zeroed GUID is a valid out-param.
+        let mut hid: GUID = unsafe { zeroed() };
+        // SAFETY: out-pointer to a local.
+        unsafe { HidD_GetHidGuid(&mut hid) };
 
         let context = Box::into_raw(Box::new(callback));
-        let mut handle: HCMNOTIFICATION = unsafe { zeroed() };
-        // SAFETY: filter, context and out-handle are valid for the call; the
-        // context stays alive until `Drop`.
-        let cr = unsafe {
-            CM_Register_Notification(
-                &filter,
-                context as *const c_void,
-                Some(on_notification),
-                &mut handle,
-            )
-        };
-        if cr != CR_SUCCESS {
-            // SAFETY: registration failed, so the OS never saw the context.
-            drop(unsafe { Box::from_raw(context) });
-            return Err(format!("CM_Register_Notification failed (CONFIGRET {cr})"));
+        let mut handles = Vec::with_capacity(2);
+        for (class, required) in [(hid, true), (GUID_DEVINTERFACE_USB_DEVICE, false)] {
+            // SAFETY: zeroed POD; fields set below as the API requires.
+            let mut filter: CM_NOTIFY_FILTER = unsafe { zeroed() };
+            filter.cbSize = size_of::<CM_NOTIFY_FILTER>() as u32;
+            filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+            filter.u.DeviceInterface.ClassGuid = class;
+            let mut handle: HCMNOTIFICATION = unsafe { zeroed() };
+            // SAFETY: filter, context and out-handle are valid for the call;
+            // the context stays alive until `Drop`.
+            let cr = unsafe {
+                CM_Register_Notification(
+                    &filter,
+                    context as *const c_void,
+                    Some(on_notification),
+                    &mut handle,
+                )
+            };
+            if cr == CR_SUCCESS {
+                handles.push(handle);
+            } else if required {
+                for h in handles {
+                    // SAFETY: unregistering what was registered above.
+                    unsafe { CM_Unregister_Notification(h) };
+                }
+                // SAFETY: no registration holds the context any more.
+                drop(unsafe { Box::from_raw(context) });
+                return Err(format!("CM_Register_Notification failed (CONFIGRET {cr})"));
+            }
+            // A failed USB registration only means a GameSir controller is
+            // noticed by the periodic scan instead of at once.
         }
-        Ok(Self { handle, context })
+        Ok(Self { handles, context })
     }
 }
 
@@ -729,7 +749,9 @@ impl Drop for NotificationHandle {
         // SAFETY: unregistering waits for in-flight callbacks to finish, after
         // which the context can be freed.
         unsafe {
-            CM_Unregister_Notification(self.handle);
+            for h in self.handles.drain(..) {
+                CM_Unregister_Notification(h);
+            }
             drop(Box::from_raw(self.context));
         }
     }

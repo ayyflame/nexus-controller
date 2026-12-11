@@ -22,7 +22,9 @@ mod windows;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
 
-pub use backend::{composite_parent, platform_backend, HidBackend, UnsupportedBackend};
+pub use backend::{
+    composite_parent, platform_backend, CompositeBackend, HidBackend, UnsupportedBackend,
+};
 pub use hotplug::{watch_hid_devices, HotplugCallback, HotplugGuard};
 pub use manager::{DeviceManager, DeviceManagerConfig, ScannedDevice};
 pub use power::{watch_sleep, PowerCallback, PowerEvent, PowerGuard};

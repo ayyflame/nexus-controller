@@ -1,0 +1,25 @@
+[package]
+name = "nexus-xinput"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nexus-controller-core.workspace = true
+nexus-device-manager.workspace = true
+serde.workspace = true
+
+[target."cfg(windows)".dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties"] }
+
+[features]
+# Exposes the scripted XInput API and fake clock for tests in downstream crates.
+test-support = []
+
+[dev-dependencies]
+serde_json.workspace = true

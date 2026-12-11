@@ -5,7 +5,8 @@
 //! Types, not individual controllers: Windows gives no identifier that is
 //! stable for every controller across ports and reconnects (USB serial
 //! numbers are often missing), so a per-device choice could silently stop
-//! matching. The type (DualSense family or DualShock 4) is always known.
+//! matching. The type (DualSense family, DualShock 4 or GameSir) is always
+//! known.
 
 use crate::{ProfileError, ProfileStore};
 use nexus_controller_core::ControllerModel;
@@ -18,11 +19,16 @@ use serde::{Deserialize, Serialize};
 pub enum ControllerFamily {
     DualSense,
     DualShock4,
+    /// GameSir controllers read through XInput (the G7 Pro 8K).
+    GameSir,
 }
 
 impl ControllerFamily {
-    pub const ALL: [ControllerFamily; 2] =
-        [ControllerFamily::DualSense, ControllerFamily::DualShock4];
+    pub const ALL: [ControllerFamily; 3] = [
+        ControllerFamily::DualSense,
+        ControllerFamily::DualShock4,
+        ControllerFamily::GameSir,
+    ];
 
     pub fn of(model: ControllerModel) -> Self {
         match model {
@@ -30,6 +36,7 @@ impl ControllerFamily {
                 ControllerFamily::DualSense
             }
             ControllerModel::DualShock4 => ControllerFamily::DualShock4,
+            ControllerModel::GameSirG7Pro8K => ControllerFamily::GameSir,
         }
     }
 
@@ -37,6 +44,7 @@ impl ControllerFamily {
         match self {
             ControllerFamily::DualSense => "controller_profile.dualSense",
             ControllerFamily::DualShock4 => "controller_profile.dualShock4",
+            ControllerFamily::GameSir => "controller_profile.gameSir",
         }
     }
 }
@@ -47,6 +55,7 @@ impl ControllerFamily {
 pub struct ControllerProfiles {
     pub dual_sense: Option<i64>,
     pub dual_shock4: Option<i64>,
+    pub game_sir: Option<i64>,
 }
 
 impl ProfileStore {
@@ -93,6 +102,7 @@ impl ProfileStore {
         Ok(ControllerProfiles {
             dual_sense: self.controller_profile(ControllerFamily::DualSense)?,
             dual_shock4: self.controller_profile(ControllerFamily::DualShock4)?,
+            game_sir: self.controller_profile(ControllerFamily::GameSir)?,
         })
     }
 }
@@ -185,7 +195,8 @@ mod tests {
             s.controller_profiles().unwrap(),
             ControllerProfiles {
                 dual_sense: Some(b),
-                dual_shock4: Some(a)
+                dual_shock4: Some(a),
+                game_sir: None,
             }
         );
         assert_eq!(
@@ -254,6 +265,7 @@ mod tests {
         let chosen = |f: ControllerFamily| match f {
             ControllerFamily::DualSense => Some(1),
             ControllerFamily::DualShock4 => Some(2),
+            ControllerFamily::GameSir => Some(3),
         };
         let none = |_: ControllerFamily| None;
         // One type connected: its profile.
@@ -308,6 +320,7 @@ mod tests {
         let chosen = |f: ControllerFamily| match f {
             ControllerFamily::DualSense => Some(1),
             ControllerFamily::DualShock4 => Some(2),
+            ControllerFamily::GameSir => Some(3),
         };
         let mut sw = ControllerSwitch::default();
         let mut active = 9; // the profile in use before any controller
@@ -372,6 +385,38 @@ mod tests {
         // Automatic switching turned off and on again: judged afresh.
         sw.reset();
         assert_eq!(poll(&mut sw, &[DualSense], false), (Some(1), 1));
+    }
+
+    #[test]
+    fn a_gamesir_controller_has_its_own_profile_choice() {
+        use ControllerModel::GameSirG7Pro8K;
+        let (mut s, a, b) = store_with_two();
+        s.set_controller_profile(ControllerFamily::GameSir, Some(a))
+            .unwrap();
+        s.set_controller_profile(ControllerFamily::DualSense, Some(b))
+            .unwrap();
+        assert_eq!(s.controller_profiles().unwrap().game_sir, Some(a));
+        assert_eq!(
+            ControllerFamily::of(GameSirG7Pro8K),
+            ControllerFamily::GameSir
+        );
+        let chosen = |f| s.controller_profile(f).ok().flatten();
+        assert_eq!(
+            profile_for_controllers(&[GameSirG7Pro8K], chosen, b, false),
+            Some(a)
+        );
+        assert_eq!(
+            profile_for_controllers(&[GameSirG7Pro8K, DualSense], chosen, b, false),
+            None,
+            "mixed types: ambiguous, nothing changes"
+        );
+        assert_eq!(
+            serde_json::to_string(&ControllerFamily::GameSir).unwrap(),
+            r#""gameSir""#
+        );
+        assert!(serde_json::to_string(&s.controller_profiles().unwrap())
+            .unwrap()
+            .contains(r#""gameSir":"#));
     }
 
     #[test]

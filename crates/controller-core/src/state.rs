@@ -197,6 +197,9 @@ pub enum ReportFormat {
     DualSenseBluetoothBasic,
     /// DualShock 4 USB report 0x01 (64 bytes).
     DualShock4Usb,
+    /// An XInput controller polled with `XInputGetState`, packed by NEXUS
+    /// into its own 20-byte report (see `crates/xinput/src/report.rs`).
+    XInput,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

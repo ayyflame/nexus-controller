@@ -12,6 +12,10 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+/// The next scan when a backend expects a device to become usable shortly
+/// ([`HidBackend::rescan_soon`]).
+pub const RESCAN_SOON: Duration = Duration::from_millis(250);
+
 #[derive(Clone, Debug)]
 pub struct DeviceManagerConfig {
     /// How often to enumerate HID devices to find new or removed controllers.
@@ -145,6 +149,9 @@ impl DeviceManager {
         if now >= self.next_scan {
             self.scan(now, &mut events);
             self.next_scan = now + self.config.scan_interval;
+            if self.backend.rescan_soon() {
+                self.next_scan = self.next_scan.min(now + RESCAN_SOON);
+            }
         }
         events
     }

@@ -40,6 +40,10 @@ pub enum ControllerModel {
     /// PlayStation 4 DUALSHOCK 4 (CUH-ZCT1 or CUH-ZCT2), over USB. Its own
     /// report format, parsed by `nexus-dualshock4`.
     DualShock4,
+    /// GameSir G7 Pro 8K PC in XInput mode (wired or its 2.4 GHz receiver),
+    /// read through Windows XInput rather than HID. Recognised by GameSir's
+    /// USB vendor ID as reported by XInput; see `crates/xinput`.
+    GameSirG7Pro8K,
 }
 
 impl ControllerModel {
@@ -48,6 +52,7 @@ impl ControllerModel {
             ControllerModel::DualSense => "DualSense Wireless Controller",
             ControllerModel::DualSenseEdge => "DualSense Edge Wireless Controller",
             ControllerModel::DualShock4 => "DUALSHOCK 4 Wireless Controller",
+            ControllerModel::GameSirG7Pro8K => "GameSir G7 Pro 8K",
         }
     }
 }
