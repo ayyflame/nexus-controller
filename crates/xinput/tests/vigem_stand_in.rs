@@ -143,19 +143,26 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
     // Every value arrives exactly.
     let mut conn = backend.open(&info).unwrap();
     let mut buf = [0u8; 64];
-    let read_until = |conn: &mut Box<dyn HidConnection>, want: Gamepad| {
-        let mut buf = [0u8; 64];
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let n = conn
-                .read_report(&mut buf, Duration::from_millis(20))
-                .unwrap();
-            if n == REPORT_LEN && decode(&buf[..n]).unwrap().sample.pad == want {
-                return;
+    // ViGEmBus passes an update to Windows only if the Xbox driver is
+    // waiting for one at that instant, and otherwise drops it silently (see
+    // `keep_alive` in crates/virtual-controller/src/vigem.rs). A physical
+    // controller keeps reporting, so the stand-in re-sends its state until
+    // it is read.
+    let read_until =
+        |pad: &mut Xbox360Wired<&Client>, conn: &mut Box<dyn HidConnection>, want: Gamepad| {
+            let mut buf = [0u8; 64];
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                pad.update(&xgamepad(want)).unwrap();
+                let n = conn
+                    .read_report(&mut buf, Duration::from_millis(20))
+                    .unwrap();
+                if n == REPORT_LEN && decode(&buf[..n]).unwrap().sample.pad == want {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "never read {want:?}");
             }
-            assert!(Instant::now() < deadline, "never read {want:?}");
-        }
-    };
+        };
     let cases = [
         Gamepad {
             buttons: 0x1000,
@@ -173,8 +180,7 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
         Gamepad::default(),
     ];
     for want in cases {
-        stand_in.update(&xgamepad(want)).unwrap();
-        read_until(&mut conn, want);
+        read_until(&mut stand_in, &mut conn, want);
     }
 
     // Polling in each mode, with the input changing as fast as this thread
@@ -234,8 +240,7 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
                 thumb_ry: n,
                 ..Default::default()
             };
-            stand_in.update(&xgamepad(want)).unwrap();
-            read_until(&mut conn, want);
+            read_until(&mut stand_in, &mut conn, want);
             // Past the 250 ms periodic identity re-check as well.
             std::thread::sleep(Duration::from_millis(150));
         }

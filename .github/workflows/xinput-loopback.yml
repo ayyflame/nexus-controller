@@ -74,14 +74,6 @@ jobs:
         if: success() || failure()
         run: cargo test --release -p nexus-xinput --locked --test vigem_stand_in -- --ignored --nocapture --test-threads=1
 
-      # Record only (PLAYER-INDEX lines): ViGEmBus's player index against the
-      # XInput slot of each of up to four virtual pads with distinct USB IDs,
-      # in several plug orders and across a reconnect. Asserts only that
-      # NEXUS keeps listing the GameSir stand-in under each reported index.
-      - name: Record ViGEmBus player index against the XInput slot
-        if: success() || failure()
-        run: cargo test --release -p nexus-xinput --locked --test vigem_player_index -- --ignored --nocapture --test-threads=1
-
       # Virtual DualShock 4 (same driver): appears once as 054C:05C4, is
       # classified as virtual from the real PnP tree (so NEXUS never reads its
       # own output), and every control reads back through Windows HID.
@@ -113,3 +105,12 @@ jobs:
       - name: Timing - ViGEmBus alone (stream at 250 Hz through XInput)
         if: success() || failure()
         run: cargo test --release -p nexus-virtual-controller --locked --test xinput_streaming -- --ignored --nocapture --test-threads=1
+
+      # Last, because it plugs and unplugs many virtual pads.
+      # Record only (PLAYER-INDEX lines): ViGEmBus's player index against the
+      # XInput slot of each of up to four virtual pads with distinct USB IDs,
+      # in several plug orders and across a reconnect. Asserts only that
+      # NEXUS keeps listing the GameSir stand-in under each reported index.
+      - name: Record ViGEmBus player index against the XInput slot
+        if: success() || failure()
+        run: cargo test --release -p nexus-xinput --locked --test vigem_player_index -- --ignored --nocapture --test-threads=1
