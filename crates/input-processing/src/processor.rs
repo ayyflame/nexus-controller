@@ -89,6 +89,8 @@ pub struct ConfiguredProcessor {
     prev_physical: u32,
     gyro: GyroState,
     touch: TouchState,
+    /// Buttons taken over from outside (see `InputProcessor::set_hidden_inputs`).
+    external_hidden: u32,
 }
 
 impl ConfiguredProcessor {
@@ -120,6 +122,7 @@ impl ConfiguredProcessor {
             prev_physical: 0,
             gyro: GyroState::default(),
             touch: TouchState::default(),
+            external_hidden: 0,
             config: c,
         }
     }
@@ -186,6 +189,12 @@ impl ConfiguredProcessor {
         let active = self.active_layer();
         let layer_table = active.map(|i| &self.layers[i].table);
         let has_rules = self.base.iter().any(Option::is_some) || layer_table.is_some();
+        // Buttons taken over from outside matter only when a rule could remap
+        // them; without rules the caller hides them itself, and the remap pass
+        // (a loop over every button) is skipped as before.
+        if has_rules {
+            hidden |= self.external_hidden;
+        }
         if has_rules || hidden != 0 {
             apply_remap(
                 &self.base,
@@ -400,6 +409,10 @@ impl InputProcessor for ConfiguredProcessor {
     fn process(&mut self, state: &mut ControllerState) {
         let physical = *state;
         self.process_at(state, &physical, Instant::now());
+    }
+
+    fn set_hidden_inputs(&mut self, mask: u32) {
+        self.external_hidden = mask;
     }
 
     fn active_layer(&self) -> Option<usize> {

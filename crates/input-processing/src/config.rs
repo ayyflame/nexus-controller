@@ -756,41 +756,119 @@ pub struct ConfigConflict {
     pub message: String,
 }
 
+/// The name players know a button by (DualSense layout), for messages.
+pub fn button_label(b: Button) -> &'static str {
+    match b {
+        Button::South => "Cross",
+        Button::East => "Circle",
+        Button::West => "Square",
+        Button::North => "Triangle",
+        Button::LeftShoulder => "L1",
+        Button::RightShoulder => "R1",
+        Button::LeftTrigger => "L2",
+        Button::RightTrigger => "R2",
+        Button::LeftStick => "L3",
+        Button::RightStick => "R3",
+        Button::Start => "Options",
+        Button::Select => "Create",
+        Button::Home => "PS",
+        Button::Touchpad => "Touchpad click",
+        Button::Mute => "Mute",
+        Button::DpadUp => "D-pad up",
+        Button::DpadDown => "D-pad down",
+        Button::DpadLeft => "D-pad left",
+        Button::DpadRight => "D-pad right",
+    }
+}
+
+/// Buttons that have more than one rule in `rules` (only the first works).
+fn remapped_twice(rules: &[RemapRule]) -> Vec<Button> {
+    let mut seen = 0u32;
+    let mut twice = Vec::new();
+    for r in rules {
+        if seen & r.from.bit() != 0 && !twice.contains(&r.from) {
+            twice.push(r.from);
+        }
+        seen |= r.from.bit();
+    }
+    twice
+}
+
 /// Finds mapping conflicts, including with macro trigger buttons.
 pub fn find_conflicts(c: &ProcessingConfig, macro_triggers: &[Button]) -> Vec<ConfigConflict> {
     let mut out = Vec::new();
     let mut push = |m: String| out.push(ConfigConflict { message: m });
     let mut activators: Vec<Button> = Vec::new();
+    let name = button_label;
     if c.layers.len() > MAX_LAYERS {
         push(format!(
             "Only {MAX_LAYERS} layers are supported; the rest are ignored."
         ));
     }
+    for b in remapped_twice(&c.remap) {
+        push(format!(
+            "{} has more than one remapping; only the first one works.",
+            name(b)
+        ));
+    }
+    let remap_rules = c
+        .remap
+        .iter()
+        .chain(c.layers.iter().flat_map(|l| l.remap.iter()));
+    let mut reported = 0u32;
+    for r in remap_rules {
+        if macro_triggers.contains(&r.from) && reported & r.from.bit() == 0 {
+            reported |= r.from.bit();
+            push(format!(
+                "{} starts a macro and is also remapped. While the macro is on and hides its button (the default), the remapping has no effect; turn off “Hide the trigger button from games” in the macro, or remap another button.",
+                name(r.from)
+            ));
+        }
+    }
     for l in &c.layers {
         if activators.contains(&l.activator) {
             push(format!(
-                "Two layers use the same button ({:?}); only the first one works.",
-                l.activator
+                "Two layers use the same button ({}); only the first one works.",
+                name(l.activator)
             ));
         }
         activators.push(l.activator);
         if c.remap.iter().any(|r| r.from == l.activator) {
             push(format!(
-                "{:?} switches the layer “{}”, so its own remapping is ignored.",
-                l.activator, l.name
+                "{} switches the layer “{}”, so its own remapping is ignored.",
+                name(l.activator),
+                l.name
             ));
         }
         if macro_triggers.contains(&l.activator) {
             push(format!(
-                "{:?} switches the layer “{}” and also starts a macro.",
-                l.activator, l.name
+                "{} switches the layer “{}” and also starts a macro.",
+                name(l.activator),
+                l.name
+            ));
+        }
+        for b in remapped_twice(&l.remap) {
+            push(format!(
+                "In the layer “{}”, {} has more than one remapping; only the first one works.",
+                l.name,
+                name(b)
             ));
         }
     }
-    for (name, s) in [("Left", &c.left_stick), ("Right", &c.right_stick)] {
+    for combo in &c.combos {
+        if let Some(b) = combo.buttons.iter().find(|b| macro_triggers.contains(b)) {
+            let all: Vec<&str> = combo.buttons.iter().map(|b| name(*b)).collect();
+            push(format!(
+                "{} starts a macro and is also part of the combination {}, so pressing the combination starts the macro too.",
+                name(*b),
+                all.join(" + ")
+            ));
+        }
+    }
+    for (side, s) in [("Left", &c.left_stick), ("Right", &c.right_stick)] {
         if s.buttons.enabled && !s.buttons.any_direction() {
             push(format!(
-                "{name} stick buttons are on, but no direction has a button."
+                "{side} stick buttons are on, but no direction has a button."
             ));
         }
     }
@@ -808,9 +886,14 @@ pub fn find_conflicts(c: &ProcessingConfig, macro_triggers: &[Button]) -> Vec<Co
     if c.gyro.enabled && c.gyro.activation != GyroActivation::Always {
         match c.gyro.button {
             None => push("Gyro is set to use a button, but no button is chosen.".into()),
-            Some(b) if activators.contains(&b) => {
-                push(format!("{b:?} controls both the gyro and a mapping layer."))
-            }
+            Some(b) if activators.contains(&b) => push(format!(
+                "{} controls both the gyro and a mapping layer.",
+                name(b)
+            )),
+            Some(b) if macro_triggers.contains(&b) => push(format!(
+                "{} controls the gyro and also starts a macro.",
+                name(b)
+            )),
             _ => {}
         }
     }

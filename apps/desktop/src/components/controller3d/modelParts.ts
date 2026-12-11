@@ -8,7 +8,7 @@ import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CAMERA_TARGET, VIEWS, orbitToOffset, triggerAngle, type Visual3D } from "../../lib/controller3d";
 import {
-  BLACK_FINISH_GLSL, MODEL_SCALE, PRESS_DEPTH, classifyIn, findIslands, frameIn, partAnchor,
+  SKIN_FINISH_GLSL, isDarkPlate, skinUniformValues, type Skin, MODEL_SCALE, PRESS_DEPTH, classifyIn, findIslands, frameIn, partAnchor,
   type Island, type ModelSpec, type Motion, type PartFrame, type V3,
 } from "../../lib/dualsenseModel";
 import type { MacroButton } from "../../types/engine";
@@ -28,28 +28,40 @@ export interface PartNode {
   max: V3;
 }
 
-export type Finish = "white" | "black";
+/** One material's finish uniforms: on/off and the two colours. */
+export interface SkinUniforms {
+  on: { value: number };
+  plate: { value: THREE.Vector3 };
+  print: { value: THREE.Vector3 };
+}
 
 /**
- * Adds the Midnight Black recolouring to a material's shader. It is switched
- * by one uniform, so changing the finish needs no new textures and no shader
- * rebuild, and nothing reads texture pixels back (which a webview may refuse).
+ * Adds the finish recolouring to a material's shader. It is driven by
+ * uniforms, so changing the finish or its colours needs no new textures and
+ * no shader rebuild, and nothing reads texture pixels back (which a webview
+ * may refuse).
  */
-function installFinish(m: THREE.MeshStandardMaterial): { value: number } {
-  const uniform = { value: 0 };
+function installFinish(m: THREE.MeshStandardMaterial): SkinUniforms {
+  const u: SkinUniforms = {
+    on: { value: 0 },
+    plate: { value: new THREE.Vector3() },
+    print: { value: new THREE.Vector3() },
+  };
   m.onBeforeCompile = (shader) => {
-    shader.uniforms.nexusBlack = uniform;
+    shader.uniforms.nexusSkin = u.on;
+    shader.uniforms.nexusPlate = u.plate;
+    shader.uniforms.nexusPrint = u.print;
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${BLACK_FINISH_GLSL}`)
+      .replace("#include <common>", `#include <common>\n${SKIN_FINISH_GLSL}`)
       .replace("#include <map_fragment>", `#ifdef USE_MAP
   vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-  if ( nexusBlack > 0.5 ) sampledDiffuseColor.rgb = nexusBlackFinish( sampledDiffuseColor.rgb );
+  if ( nexusSkin > 0.5 ) sampledDiffuseColor.rgb = nexusSkinFinish( sampledDiffuseColor.rgb );
   diffuseColor *= sampledDiffuseColor;
 #endif`);
   };
   // All NEXUS controller materials share one compiled variant.
-  m.customProgramCacheKey = () => "nexus-finish";
-  return uniform;
+  m.customProgramCacheKey = () => "nexus-skin";
+  return u;
 }
 
 export interface BuiltModel {
@@ -59,9 +71,9 @@ export interface BuiltModel {
    * it can be shown again later) with each one's original colour texture.
    */
   materials: THREE.MeshStandardMaterial[];
-  /** Each material's finish switch (0 = white as made, 1 = Midnight Black). */
-  finishUniforms: Array<{ value: number }>;
-  /** Whether the white / Midnight Black finish applies to this model. */
+  /** Each material's finish uniforms. */
+  finishUniforms: SkinUniforms[];
+  /** Whether finishes (skins) apply to this model (textures painted white). */
   finishes: boolean;
   /** Every control the controller has (no Mute on a DualShock 4). */
   parts: Partial<Record<MacroButton, PartNode>>;
@@ -133,7 +145,7 @@ export function buildModel(gltf: GLTF, spec: ModelSpec): BuiltModel {
   const created: Array<THREE.BufferGeometry | THREE.Material> = [];
   const pieces = new Map<MacroButton, Array<{ geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial }>>();
   const materials: THREE.MeshStandardMaterial[] = [];
-  const finishUniforms: Array<{ value: number }> = [];
+  const finishUniforms: SkinUniforms[] = [];
   const own = (m: THREE.MeshStandardMaterial) => { materials.push(m); finishUniforms.push(installFinish(m)); created.push(m); };
 
   const meshes: THREE.Mesh[] = [];
@@ -252,12 +264,20 @@ export function buildModel(gltf: GLTF, spec: ModelSpec): BuiltModel {
 }
 
 /** Sets the controller's colour. */
-export function applyFinish(model: BuiltModel, finish: Finish): void {
+/** Shows the model with `skin`, or as made (`null`, white). */
+export function applyFinish(model: BuiltModel, skin: Skin | null): void {
   // A model with its own colours (the DualShock 4) is shown as made.
   if (!model.finishes) return;
-  for (const u of model.finishUniforms) u.value = finish === "black" ? 1 : 0;
-  // Black plastic is a touch glossier than the white's matte finish.
-  for (const m of model.materials) m.roughness = finish === "black" ? 0.85 : 1;
+  const v = skin ? skinUniformValues(skin) : null;
+  for (const u of model.finishUniforms) {
+    u.on.value = v ? 1 : 0;
+    if (v) {
+      u.plate.value.set(...v.plate);
+      u.print.value.set(...v.print);
+    }
+  }
+  // Dark plastic is a touch glossier than the white's matte finish.
+  for (const m of model.materials) m.roughness = skin && isDarkPlate(skin) ? 0.85 : 1;
 }
 
 /** Colour multipliers so a lit or selected control reads clearly on white or black plastic. */

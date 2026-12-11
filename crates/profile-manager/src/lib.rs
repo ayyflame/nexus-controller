@@ -25,11 +25,15 @@ pub const MAX_GAMES_PER_PROFILE: usize = 20;
 pub const MAX_PROFILE_NAME_LEN: usize = 40;
 const KEY_LAST_PROFILE: &str = "last_profile_id";
 
+mod controller;
 mod macros;
 mod meta;
 mod portable;
 mod smart;
 
+pub use controller::{
+    profile_for_controllers, ControllerFamily, ControllerProfiles, ControllerSwitch,
+};
 pub use macros::MacroMeta;
 pub use meta::ProfileMeta;
 pub use portable::{
@@ -50,11 +54,12 @@ mod update_tests;
 pub enum ProfileError {
     #[error("{}", .0.iter().map(|i| i.message.as_str()).collect::<Vec<_>>().join(" "))]
     InvalidMacro(Vec<nexus_macro_engine::ValidationIssue>),
-    #[error("macro {0} not found")]
+    #[error("That macro no longer exists. Reopen Macro Studio and try again.")]
     MacroNotFound(String),
-    #[error("database error: {0}")]
+    /// Shown to users: what to do first, the database's own message last.
+    #[error("Your profiles and macros couldn't be read or saved. Restart NEXUS; if it keeps happening, use Profiles › Restore points. ({0})")]
     Database(#[from] rusqlite::Error),
-    #[error("profile {0} not found")]
+    #[error("That profile no longer exists. Reopen Profiles and try again.")]
     NotFound(i64),
     #[error("Give the profile a name (up to 40 characters).")]
     InvalidName,
@@ -70,7 +75,7 @@ pub enum ProfileError {
     GameTaken { game: String, profile: String },
     #[error("This file can't be imported: {0}")]
     InvalidImport(String),
-    #[error("database schema version {found} is newer than supported version {supported}")]
+    #[error("Your profiles were saved by a newer version of NEXUS (data version {found}; this version reads up to {supported}). Install the newer version, or use a backup from before the update.")]
     SchemaTooNew { found: i64, supported: i64 },
 }
 

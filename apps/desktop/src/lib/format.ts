@@ -57,18 +57,27 @@ export function time(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { hour12: false });
 }
 
+/** A controller error (the engine's HID error text) in words for players.
+ *  The raw text stays available through `deviceEventDetail` and the log. */
+export function deviceErrorText(raw: string): string {
+  const t = raw.toLowerCase();
+  if (t.startsWith("access denied")) return "another program is using it exclusively (for example DS4Windows or Steam's controller support). Close it, then unplug and re-plug the controller";
+  if (t.startsWith("device disconnected") || t.startsWith("device not found")) return "it was unplugged or lost power";
+  return "a USB connection problem. Try another USB port or cable; details are in Settings › Diagnostics";
+}
+
 export function describeDeviceEvent(e: DeviceEvent): string {
   switch (e.type) {
     case "connected":
       return `${modelLabel[e.device.model]} connected (${connectionLabel[e.device.connection]})`;
     case "disconnected":
       return e.reason.kind === "error"
-        ? `Controller lost: ${e.reason.detail}`
+        ? `Controller lost: ${deviceErrorText(e.reason.detail)}`
         : e.reason.kind === "shutdown"
           ? "Controller released"
           : "Controller disconnected";
     case "openFailed":
-      return `Could not open controller: ${e.error}`;
+      return `Could not open the controller: ${deviceErrorText(e.error)}`;
     case "virtualDeviceIgnored":
       return `Ignored virtual ${modelLabel[e.model]}`;
     case "duplicateIgnored":
@@ -76,6 +85,13 @@ export function describeDeviceEvent(e: DeviceEvent): string {
     case "enumerationFailed":
       return `Device enumeration failed`;
   }
+}
+
+/** The engine's own text for an error event (shown as a tooltip), if any. */
+export function deviceEventDetail(e: DeviceEvent): string | null {
+  if (e.type === "disconnected" && e.reason.kind === "error") return e.reason.detail;
+  if (e.type === "openFailed") return e.error;
+  return null;
 }
 
 /** USB vendor and product ID as Windows shows them, e.g. "054C:0CE6". */

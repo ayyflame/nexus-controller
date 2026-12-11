@@ -206,6 +206,30 @@ pub fn get_default_profile(state: State<'_, AppState>) -> CmdResult<Option<i64>>
     store.default_profile().map_err(profile_error)
 }
 
+/// The profile chosen for each controller type (DualSense, DualShock 4).
+#[tauri::command]
+pub fn get_controller_profiles(
+    state: State<'_, AppState>,
+) -> CmdResult<nexus_profile_manager::ControllerProfiles> {
+    let store = state.store.lock().map_err(|_| "profile store poisoned")?;
+    store.controller_profiles().map_err(profile_error)
+}
+
+/// Chooses (or with `None`, clears) the profile used when a controller of
+/// `family` is connected. Applied by the automatic switcher.
+#[tauri::command]
+pub fn set_controller_profile(
+    state: State<'_, AppState>,
+    family: nexus_profile_manager::ControllerFamily,
+    id: Option<i64>,
+) -> CmdResult<nexus_profile_manager::ControllerProfiles> {
+    let mut store = state.store.lock().map_err(|_| "profile store poisoned")?;
+    store
+        .set_controller_profile(family, id)
+        .map_err(profile_error)?;
+    store.controller_profiles().map_err(profile_error)
+}
+
 #[tauri::command]
 pub fn set_default_profile(state: State<'_, AppState>, id: Option<i64>) -> CmdResult<Option<i64>> {
     let mut store = state.store.lock().map_err(|_| "profile store poisoned")?;
@@ -372,18 +396,39 @@ pub fn set_virtual_output(
     mode: VirtualOutputKind,
 ) -> CmdResult<Profile> {
     let mut store = state.store.lock().map_err(|_| "profile store poisoned")?;
-    if mode == VirtualOutputKind::DualShock4 {
-        return Err("DualShock 4 output isn't available in this beta. Use Xbox 360.".into());
-    }
-    if mode != VirtualOutputKind::Disabled && !output_consent(&store) {
-        return Err(
-            "Turn on “Experimental virtual controller” first (Controller › Virtual Output).".into(),
-        );
-    }
+    check_output_request(
+        mode,
+        state.engine.supports_output(mode),
+        output_consent(&store),
+    )?;
     let active = store.active_profile()?;
     let profile = store.set_virtual_output(active.id, mode)?;
     state.engine.set_output_mode(mode);
     Ok(profile)
+}
+
+/// Whether `mode` may be saved and requested: this build must be able to
+/// create it, and anything but Off needs the experimental-output consent.
+fn check_output_request(
+    mode: VirtualOutputKind,
+    supported: bool,
+    consent: bool,
+) -> Result<(), String> {
+    if !supported {
+        return Err(match mode {
+            VirtualOutputKind::DualShock4 => {
+                "This version of NEXUS can't create a DualShock 4 controller. Use Xbox 360."
+            }
+            _ => "This version of NEXUS can't create a virtual controller.",
+        }
+        .into());
+    }
+    if mode != VirtualOutputKind::Disabled && !consent {
+        return Err(
+            "Turn on “Experimental virtual controller” first (Controller › Virtual Output).".into(),
+        );
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -1020,6 +1065,25 @@ mod tests {
             None,
             "never a path"
         );
+    }
+
+    #[test]
+    fn output_requests_need_support_and_consent() {
+        use VirtualOutputKind::{Disabled, DualShock4, Xbox360};
+        assert!(
+            check_output_request(Disabled, true, false).is_ok(),
+            "Off is always allowed"
+        );
+        assert!(check_output_request(Xbox360, true, true).is_ok());
+        assert!(check_output_request(DualShock4, true, true).is_ok());
+        let no_consent = check_output_request(DualShock4, true, false).unwrap_err();
+        assert!(no_consent.contains("Experimental virtual controller"));
+        let unsupported = check_output_request(DualShock4, false, true).unwrap_err();
+        assert!(
+            unsupported.contains("can't create a DualShock 4"),
+            "{unsupported}"
+        );
+        assert!(check_output_request(Xbox360, false, true).is_err());
     }
 
     #[test]

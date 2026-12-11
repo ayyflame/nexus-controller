@@ -4,7 +4,7 @@ import {
   AT_REST, MAX_TILT, TRIGGER_SWING, VIEWS, ZOOM, facesCamera, fitRadius, orbitBetween, orbitToOffset, stickPose, triggerAngle,
   visualFrom, visualKey,
 } from "./controller3d.ts";
-import { parseFinish } from "./controllerViewMode.ts";
+import { parseAppearance } from "./appearance.ts";
 import { stateOf } from "./diagFixtures.ts";
 import type { ControllerState } from "../types/engine";
 
@@ -96,8 +96,8 @@ test("leader lines only for controls facing the camera", () => {
 });
 
 test("view preference: Midnight Black unless chosen otherwise", () => {
-  assert.equal(parseFinish(null), "black");
-  assert.equal(parseFinish("white"), "white");
+  assert.equal(parseAppearance(null).preset, "midnightBlack");
+  assert.equal(parseAppearance(null, "white").preset, "white", "the old saved White choice still applies");
 });
 
 test("the model follows the controller and stays after an unplug", async () => {

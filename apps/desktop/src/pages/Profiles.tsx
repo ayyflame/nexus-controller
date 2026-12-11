@@ -7,7 +7,7 @@ import { engineApi, errorMessage } from "../lib/engine";
 import { outputLabel } from "../lib/format";
 import {
   EMPTY_META, SORTS, compatibility, copyName, lastUsed, organize, relativeTime, summary,
-  type ProfileMeta, type SortKey,
+  type ProfileMeta, type SortKey, controllerTypesFor,
 } from "../lib/profileManager";
 import type { Profile, ProfileTemplate } from "../types/engine";
 
@@ -79,6 +79,7 @@ export function Profiles() {
             <span className="pm-row-name">{isPinned && <span className="pm-pin"><Icon name="star" size={12} filled label="Pinned" /></span>}{p.name}</span>
             {isActive && <span className="badge pm-active">Active</span>}
             {meta.startup === p.id && <span className="badge tone-neutral">Start-up</span>}
+            {controllerTypesFor(meta, p.id).map((f) => <span key={f} className="badge tone-neutral">{f === "dualSense" ? "DualSense" : "DualShock 4"}</span>)}
           </span>
           <span className="pm-row-sub">
             <span className={p.games.length ? "pm-game" : "muted"}>{p.games.length ? p.games.join(", ") : "No game linked"}</span>
@@ -231,6 +232,15 @@ function ProfileDetail({ profile: p, profiles, meta, now, isActive, run, setNoti
           <Switch checked={isStartup} label="Start NEXUS with this profile"
             tip="Otherwise NEXUS starts with whichever profile was used last"
             onChange={(on) => void run(async () => { await engineApi.setDefaultProfile(on ? p.id : null); })} />
+        </dd>
+        <dt>Use for</dt>
+        <dd>
+          {(["dualSense", "dualShock4"] as const).map((f) => (
+            <Switch key={f} checked={meta.controllers?.[f] === p.id}
+              label={f === "dualSense" ? "A DualSense (or Edge) when it's connected" : "A DualShock 4 when it's connected"}
+              tip="Switches to this profile when only that type of controller is connected, unless a game's profile is in use. Needs automatic switching to be on"
+              onChange={(on) => void run(async () => { await engineApi.setControllerProfile(f, on ? p.id : null); })} />
+          ))}
         </dd>
         <dt>History</dt>
         <dd className="muted small">

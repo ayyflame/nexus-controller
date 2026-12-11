@@ -113,6 +113,9 @@ export interface EngineStatus {
   requestedOutput: VirtualOutputKind;
   outputBackend: string;
   outputBackendStatus: BackendStatus;
+  /** Virtual controller types this build can create once its driver answers.
+   * Missing from engine builds older than DualShock 4 output (Xbox 360 only). */
+  supportedOutputs?: VirtualOutputKind[];
   devices: DeviceSnapshot[];
   macros: MacroRuntimeStatus;
   drivers: DriverStatus;

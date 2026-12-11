@@ -29,8 +29,15 @@ export const OUTPUT_LABEL: Record<VirtualOutputKind, string> = { disabled: "Off"
 const DESCRIPTION: Record<VirtualOutputKind, string> = {
   disabled: "Games see only your physical controller, without NEXUS's mapping or macros.",
   xbox360: "Games see a virtual Xbox 360 controller with your mapping, stick settings and macros.",
-  dualShock4: "A virtual DualShock 4 for games that need PlayStation input.",
+  dualShock4: "Games with PlayStation controller support see a virtual DualShock 4 with your mapping, stick settings and macros. Games that read only Xbox controllers don't see it.",
 };
+
+/** What this engine build can create: the status's list, or Xbox 360 only
+ * from builds that predate the list. */
+export function supportedOutputs(status: Pick<EngineStatus, "supportedOutputs"> | null): VirtualOutputKind[] | null {
+  if (!status) return null;
+  return status.supportedOutputs ?? ["xbox360"];
+}
 
 export const STATE_LABEL: Record<OptionState, string> = {
   active: "Active", selected: "Selected", available: "Available", unavailable: "Unavailable",
@@ -39,7 +46,7 @@ export const STATE_LABEL: Record<OptionState, string> = {
 /**
  * The three output choices. "Active" only when Windows has the virtual
  * controller of that kind now; "Selected" when it is the profile's choice but
- * not (yet) running. DualShock 4 output doesn't exist in this version.
+ * not (yet) running. A type the engine can't create is never offered.
  */
 export function outputOptions(o: {
   requested: VirtualOutputKind;
@@ -48,12 +55,15 @@ export function outputOptions(o: {
   consent: boolean | null;
   /** The engine answers commands. */
   ready: boolean;
+  /** From `supportedOutputs(status)`; null while the status is unknown. */
+  supported: VirtualOutputKind[] | null;
 }): OutputOption[] {
   return OUTPUT_KINDS.map((kind) => {
     const checked = o.requested === kind;
     let reason: string | null = null;
-    if (kind === "dualShock4") reason = "Not available in this version: NEXUS can create only an Xbox 360 controller.";
-    else if (!o.ready) reason = "The controller engine isn't running.";
+    if (kind !== "disabled" && o.supported && !o.supported.includes(kind)) {
+      reason = `This version of NEXUS can't create a${kind === "xbox360" ? "n" : ""} ${OUTPUT_LABEL[kind]} controller.`;
+    } else if (!o.ready) reason = "The controller engine isn't running.";
     else if (kind !== "disabled" && o.consent !== true) reason = "Turn on the experimental virtual controller first.";
     const available = reason === null;
     const state: OptionState = kind !== "disabled" && o.active === kind ? "active"
@@ -109,6 +119,19 @@ export function hidHideLine(o: { hidhide: DriverPresence | undefined; outputActi
 }
 
 export type FactSource = "measured" | "reported" | "estimate";
+
+/** The IDs ViGEmBus gives each virtual controller (what Windows lists). */
+const VIRTUAL_DEVICE: Record<Exclude<VirtualOutputKind, "disabled">, string> = {
+  xbox360: "Controller (XBOX 360 For Windows), 045E:028E",
+  dualShock4: "Wireless Controller, 054C:05C4",
+};
+
+/** How to see the active virtual controller in Windows, and what is named there. */
+export function windowsCheck(active: VirtualOutputKind | null): { listedAs: string; outputCheck: boolean } | null {
+  if (active === "xbox360") return { listedAs: "Controller (XBOX 360 For Windows)", outputCheck: true };
+  if (active === "dualShock4") return { listedAs: "Wireless Controller", outputCheck: false };
+  return null;
+}
 export interface Fact { label: string; value: string; source: FactSource; hint?: string }
 
 /**
@@ -123,7 +146,15 @@ export function technicalFacts(device: DeviceSnapshot | null, status: EngineStat
   const name = status?.outputBackend;
   facts.push({ label: "Output backend", value: !name ? "Unknown" : name === "none" ? "None on this system" : name, source: "reported" });
   facts.push({ label: "Driver version", value: backend?.state === "ready" ? backend.version ?? "Not reported by the driver" : "Driver not answering", source: "reported" });
-  facts.push({ label: "Player slot (XInput)", value: !out?.active ? "No virtual controller" : out.playerIndex === null ? "Not reported yet" : `Player ${out.playerIndex + 1}`, source: "reported" });
+  facts.push({
+    label: "Player slot (XInput)", source: "reported",
+    value: !out?.active ? "No virtual controller"
+      : out.active === "dualShock4" ? "None (a DualShock 4 isn't an XInput controller)"
+      : out.playerIndex === null ? "Not reported yet" : `Player ${out.playerIndex + 1}`,
+  });
+  if (out?.active && out.active !== "disabled") {
+    facts.push({ label: "Virtual device (USB ID)", source: "reported", value: VIRTUAL_DEVICE[out.active] });
+  }
   if (!device) {
     facts.push({ label: "Frames sent to the virtual controller", value: "No controller connected", source: "measured" });
     return facts;

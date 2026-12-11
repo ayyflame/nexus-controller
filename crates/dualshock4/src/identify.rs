@@ -167,4 +167,64 @@ mod tests {
         ];
         assert_eq!(identify(&d).unwrap().origin, DeviceOrigin::Virtual);
     }
+
+    #[test]
+    fn origin_regression_vectors() {
+        // (ancestry nearest-first, expected origin). Only a classification of
+        // Physical lets NEXUS create a virtual DualShock 4 for a 054C:05C4 pad.
+        let cases: Vec<(Vec<&str>, DeviceOrigin)> = vec![
+            // ViGEmBus child, as Windows shows it (the bus is ROOT-enumerated).
+            (
+                vec![
+                    r"USB\VID_054C&PID_05C4\1&2D595CA7&0&01",
+                    r"ROOT\SYSTEM\0001",
+                ],
+                DeviceOrigin::Virtual,
+            ),
+            // Same, a second bus instance and lower-case IDs.
+            (
+                vec![r"usb\vid_054c&pid_05c4\1&1&0&02", r"root\system\0002"],
+                DeviceOrigin::Virtual,
+            ),
+            // A bus installed under its own root name.
+            (
+                vec![r"USB\VID_054C&PID_05C4\x", r"ROOT\VIGEMBUS\0000"],
+                DeviceOrigin::Virtual,
+            ),
+            // Software-device (VHF/UMDF) virtual HID.
+            (vec![r"SWD\VHF\{1}"], DeviceOrigin::Virtual),
+            // Real USB: composite function → device → hub → host controller.
+            (
+                vec![
+                    r"USB\VID_054C&PID_05C4&MI_03\7&1",
+                    r"USB\VID_054C&PID_05C4\6&2",
+                    r"USB\ROOT_HUB30\5&3",
+                    r"PCI\VEN_8086&DEV_7AE0\3&4",
+                ],
+                DeviceOrigin::Physical,
+            ),
+            // USB4 / ACPI-attached host controllers.
+            (
+                vec![r"USB\VID_054C&PID_05C4\a", r"USB4\ROOT_DEVICE_ROUTER\b"],
+                DeviceOrigin::Physical,
+            ),
+            (
+                vec![r"USB\VID_054C&PID_05C4\a", r"ACPI\PNP0A08\0"],
+                DeviceOrigin::Physical,
+            ),
+            // No ancestry, or only USB nodes, or an unknown bus (e.g. USB over
+            // the network): unknown, never assumed physical.
+            (vec![], DeviceOrigin::Unknown),
+            (vec![r"USB\VID_054C&PID_05C4\a"], DeviceOrigin::Unknown),
+            (
+                vec![r"USB\VID_054C&PID_05C4\a", r"USBIP\HUB\0"],
+                DeviceOrigin::Unknown,
+            ),
+        ];
+        for (ancestors, want) in cases {
+            let mut d = usb_ds4(PRODUCT_ID_DUALSHOCK4_V1);
+            d.ancestor_instance_ids = ancestors.iter().map(|a| a.to_string()).collect();
+            assert_eq!(identify(&d).unwrap().origin, want, "{ancestors:?}");
+        }
+    }
 }

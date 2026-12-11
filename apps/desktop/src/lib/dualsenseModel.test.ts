@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BLACK_FINISH_GLSL, BLACK_PLATE, BLACK_PRINT, FINISH_BANDS, blackFinishPixel, classify, findIslands, frameOf, PARTS, type V3 } from "./dualsenseModel.ts";
+import { BLACK_PLATE, BLACK_PRINT, FINISH_BANDS, MIDNIGHT_BLACK, SKIN_FINISH_GLSL, blackFinishPixel, classify, finishPixel, findIslands, frameOf, isDarkPlate, PARTS, skinUniformValues, type V3 } from "./dualsenseModel.ts";
 import type { MacroButton } from "../types/engine";
 
 /** Reads the shipped GLB without three.js: JSON chunk + binary chunk. */
@@ -102,13 +102,28 @@ test("Midnight Black: white plastic turns near-black, grey printing turns light,
   }
 });
 
-test("the shader version of Midnight Black uses exactly the tested rule's colours and bands", () => {
-  const n = (v: number) => (v / 255).toFixed(4);
-  assert.ok(BLACK_FINISH_GLSL.includes(`vec3(${BLACK_PLATE.map(n).join(", ")})`), "plate colour");
-  assert.ok(BLACK_FINISH_GLSL.includes(`vec3(${BLACK_PRINT.map(n).join(", ")})`), "print colour");
-  assert.ok(BLACK_FINISH_GLSL.includes(`smoothstep( ${FINISH_BANDS.white[0].toFixed(4)}, ${FINISH_BANDS.white[1].toFixed(4)}, l )`), "white band");
-  assert.ok(BLACK_FINISH_GLSL.includes(`smoothstep( ${FINISH_BANDS.print[0].toFixed(4)}, ${FINISH_BANDS.print[1].toFixed(4)}, l )`), "print band");
-  assert.match(BLACK_FINISH_GLSL, /uniform float nexusBlack;/);
+test("the shader uses exactly the tested rule's bands, with the colours as uniforms", () => {
+  assert.ok(SKIN_FINISH_GLSL.includes(`smoothstep( ${FINISH_BANDS.white[0].toFixed(4)}, ${FINISH_BANDS.white[1].toFixed(4)}, l )`), "white band");
+  assert.ok(SKIN_FINISH_GLSL.includes(`smoothstep( ${FINISH_BANDS.print[0].toFixed(4)}, ${FINISH_BANDS.print[1].toFixed(4)}, l )`), "print band");
+  assert.ok(SKIN_FINISH_GLSL.includes(`keep * s * ${FINISH_BANDS.keep.toFixed(4)}`), "dark parts kept");
+  for (const u of ["uniform float nexusSkin;", "uniform vec3 nexusPlate;", "uniform vec3 nexusPrint;"]) assert.ok(SKIN_FINISH_GLSL.includes(u), u);
+  assert.match(SKIN_FINISH_GLSL, /white \* nexusPlate \+ print \* nexusPrint/);
+  // The values handed to the shader are the tested colours, in 0–1.
+  const v = skinUniformValues(MIDNIGHT_BLACK);
+  assert.deepEqual(v.plate.map((x) => Math.round(x * 255)), BLACK_PLATE);
+  assert.deepEqual(v.print.map((x) => Math.round(x * 255)), BLACK_PRINT);
+});
+
+test("any finish follows the same rule: plastic takes the plate colour, printing the print colour, dark parts stay", () => {
+  const red = { plate: [150, 20, 30] as V3, print: [240, 240, 240] as V3 };
+  assert.deepEqual(finishPixel(232, 228, 238, red), red.plate, "white plastic → plate");
+  assert.deepEqual(finishPixel(120, 120, 124, red), finishPixel(120, 120, 124, { ...red, plate: [0, 0, 0] }), "printing doesn't depend on the plate");
+  assert.ok(finishPixel(120, 120, 124, red)[0] > 200, "printing takes the print colour");
+  const core = finishPixel(46, 49, 64, red);
+  assert.deepEqual(core, blackFinishPixel(46, 49, 64), "the dark core is the same in every finish");
+  assert.deepEqual(blackFinishPixel(232, 228, 238), finishPixel(232, 228, 238, MIDNIGHT_BLACK));
+  assert.equal(isDarkPlate(MIDNIGHT_BLACK), true);
+  assert.equal(isDarkPlate({ plate: [240, 240, 240], print: [0, 0, 0] }), false);
 });
 
 test("the app's security policy lets the 3D model's embedded textures load", () => {

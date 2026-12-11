@@ -48,8 +48,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetThreadPriority, WaitForSingleObject,
-    THREAD_PRIORITY_ABOVE_NORMAL,
+    CreateEventW, CreateWaitableTimerExW, GetCurrentThread, SetThreadPriority, SetWaitableTimer,
+    WaitForMultipleObjects, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+    THREAD_PRIORITY_ABOVE_NORMAL, TIMER_ALL_ACCESS,
 };
 use windows_sys::Win32::System::IO::{
     CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED,
@@ -451,9 +452,21 @@ impl HidBackend for WindowsHidBackend {
         if event.is_null() {
             return Err(map_error(last_error()));
         }
+        // SAFETY: unnamed timer without attributes; null on failure (Windows
+        // before 10 1803 has no high-resolution timers), then reads use the
+        // plain wait.
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                null(),
+                null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
         Ok(Box::new(WindowsHidConnection {
             handle,
             event: OwnedHandle(event),
+            timer: (!timer.is_null()).then_some(OwnedHandle(timer)),
         }))
     }
 }
@@ -461,6 +474,18 @@ impl HidBackend for WindowsHidBackend {
 struct WindowsHidConnection {
     handle: OwnedHandle,
     event: OwnedHandle,
+    /// High-resolution waitable timer for short read waits (`None` if this
+    /// Windows version can't create one).
+    timer: Option<OwnedHandle>,
+}
+
+/// Read waits shorter than this use the high-resolution timer.
+const PRECISE_BELOW: Duration = Duration::from_millis(20);
+
+/// Milliseconds for a Win32 wait, rounded **up**: a wait of 0.4 ms must not
+/// become 0 (which would return at once and spin until the time is due).
+fn ceil_ms(d: Duration) -> u32 {
+    d.as_micros().div_ceil(1000).min(u32::MAX as u128) as u32
 }
 
 // SAFETY: the handles are used from one thread at a time (the reader thread
@@ -473,6 +498,47 @@ impl WindowsHidConnection {
     fn complete(&self, ov: &mut OVERLAPPED, timeout_ms: u32) -> Result<usize, HidError> {
         // SAFETY: event handle is valid.
         let wait = unsafe { WaitForSingleObject(self.event.0, timeout_ms) };
+        self.finish(ov, wait)
+    }
+
+    /// Waits for a read for up to `timeout`. A wait shorter than
+    /// [`PRECISE_BELOW`] means a scheduled change (a macro step) is due: it
+    /// ends on a high-resolution waitable timer, because a plain wait only
+    /// ends on the system timer's ticks (15.6 ms by default), far later than
+    /// the step. Longer waits, and Windows versions without high-resolution
+    /// timers, use the plain wait. Nothing here changes the system-wide
+    /// timer resolution.
+    fn wait_read(&self, timeout: Duration) -> u32 {
+        let ms = ceil_ms(timeout);
+        if let Some(timer) = self
+            .timer
+            .as_ref()
+            .filter(|_| !timeout.is_zero() && timeout < PRECISE_BELOW)
+        {
+            // Relative due time, in 100 ns units (negative means relative).
+            let due = -((timeout.as_nanos() / 100).max(1) as i64);
+            // SAFETY: valid timer handle; no completion routine.
+            if unsafe { SetWaitableTimer(timer.0, &due, 0, None, null(), 0) } != 0 {
+                let handles = [self.event.0, timer.0];
+                // SAFETY: two valid handles. The cap only matters if the
+                // timer never fires.
+                let r = unsafe {
+                    WaitForMultipleObjects(2, handles.as_ptr(), 0, ms.saturating_add(50))
+                };
+                return if r == WAIT_OBJECT_0 + 1 {
+                    WAIT_TIMEOUT
+                } else {
+                    r
+                };
+            }
+        }
+        // SAFETY: event handle is valid.
+        unsafe { WaitForSingleObject(self.event.0, ms) }
+    }
+
+    /// Ends an overlapped operation after a wait: fetches its result, or on
+    /// timeout cancels it and waits for the cancellation.
+    fn finish(&self, ov: &mut OVERLAPPED, wait: u32) -> Result<usize, HidError> {
         let mut transferred = 0u32;
         if wait == WAIT_TIMEOUT {
             // SAFETY: cancel only this operation, then wait for it to finish.
@@ -530,8 +596,8 @@ impl HidConnection for WindowsHidConnection {
                 return Err(map_error(e));
             }
         }
-        let ms = timeout.as_millis().min(u32::MAX as u128) as u32;
-        self.complete(&mut ov, ms)
+        let wait = self.wait_read(timeout);
+        self.finish(&mut ov, wait)
     }
 
     fn write_output_report(&mut self, report: &[u8]) -> Result<usize, HidError> {
@@ -688,6 +754,70 @@ mod scheduling_tests {
     use windows_sys::Win32::System::Threading::{
         AvSetMmThreadCharacteristicsW, GetThreadPriority, SetEvent, THREAD_PRIORITY_TIME_CRITICAL,
     };
+
+    #[test]
+    fn read_wait_milliseconds_round_up() {
+        assert_eq!(ceil_ms(Duration::ZERO), 0);
+        assert_eq!(
+            ceil_ms(Duration::from_micros(1)),
+            1,
+            "never a busy 0 ms wait"
+        );
+        assert_eq!(ceil_ms(Duration::from_micros(400)), 1);
+        assert_eq!(ceil_ms(Duration::from_millis(4)), 4);
+        assert_eq!(ceil_ms(Duration::from_micros(4001)), 5);
+        assert_eq!(ceil_ms(Duration::MAX), u32::MAX);
+    }
+
+    /// How late a 2 ms read wait ends with no report arriving: the
+    /// high-resolution timer used for macro wake-ups against a plain wait.
+    /// Measurement only (Windows; prints figures):
+    /// `cargo test -p nexus-device-manager --lib short_read_wait_precision -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement on Windows"]
+    fn short_read_wait_precision() {
+        // SAFETY: manual-reset, never signalled: every wait times out.
+        let event = OwnedHandle(unsafe { CreateEventW(null(), 1, 0, null()) });
+        // SAFETY: as in `open`.
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                null(),
+                null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        let conn = |timer: Option<OwnedHandle>| WindowsHidConnection {
+            handle: OwnedHandle(INVALID_HANDLE_VALUE),
+            event: OwnedHandle(event.0),
+            timer,
+        };
+        for (name, c) in [
+            (
+                "high-resolution timer",
+                conn((!timer.is_null()).then_some(OwnedHandle(timer))),
+            ),
+            ("plain wait", conn(None)),
+        ] {
+            let mut late = Vec::new();
+            for _ in 0..200 {
+                let t = Instant::now();
+                assert_eq!(c.wait_read(Duration::from_millis(2)), WAIT_TIMEOUT);
+                late.push(
+                    t.elapsed()
+                        .saturating_sub(Duration::from_millis(2))
+                        .as_micros() as u64,
+                );
+            }
+            late.sort_unstable();
+            println!(
+                "READWAIT {name:<22} 2 ms wait ends late by: median {} us, p99 {} us, max {} us",
+                late[100], late[198], late[199]
+            );
+            // The handles are borrowed copies: don't close them twice.
+            std::mem::forget(c);
+        }
+    }
 
     #[test]
     fn reader_thread_priority_is_raised_exactly_one_step() {

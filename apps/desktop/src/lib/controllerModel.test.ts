@@ -29,3 +29,15 @@ test("messages name the connected controller", () => {
   assert.equal(describeDeviceEvent({ type: "connected", device: ds4 }), "DualShock 4 connected (USB)");
   assert.equal(describeDeviceEvent({ type: "virtualDeviceIgnored", deviceId: "v", model: "dualShock4" }), "Ignored virtual DualShock 4");
 });
+
+test("controller errors are shown in words; the engine's text stays available", async () => {
+  const { deviceEventDetail } = await import("./format.ts");
+  const lost = { type: "disconnected" as const, deviceId: "d", reason: { kind: "error" as const, detail: "I/O error: wait failed (Win32 error 6)" } };
+  assert.equal(describeDeviceEvent(lost), "Controller lost: a USB connection problem. Try another USB port or cable; details are in Settings › Diagnostics");
+  assert.equal(deviceEventDetail(lost), "I/O error: wait failed (Win32 error 6)");
+  const busy = { type: "openFailed" as const, deviceId: "d", error: "access denied (another application may hold the device exclusively)", retryInMs: 1000 };
+  assert.match(describeDeviceEvent(busy), /^Could not open the controller: another program is using it exclusively/);
+  assert.match(describeDeviceEvent({ ...lost, reason: { kind: "error" as const, detail: "device disconnected" } }), /unplugged or lost power/);
+  for (const e of [lost, busy]) assert.doesNotMatch(describeDeviceEvent(e), /Win32|I\/O error/);
+  assert.equal(deviceEventDetail({ type: "connected", device: { model: "dualSense", connection: "usb" } } as never), null);
+});

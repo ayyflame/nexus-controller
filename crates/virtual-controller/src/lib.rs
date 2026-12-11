@@ -11,8 +11,10 @@
 //! * [`drivers`] detects (read-only) whether ViGEmBus and HidHide exist.
 //!
 //! * [`platform_backend`] picks the backend for this build. On Windows that is
-//!   the **experimental** ViGEmBus backend (Xbox 360 only), which works only if
-//!   the user installed ViGEmBus themselves; elsewhere [`UnavailableBackend`].
+//!   the **experimental** ViGEmBus backend (Xbox 360 and DualShock 4), which
+//!   works only if the user installed ViGEmBus themselves; elsewhere
+//!   [`UnavailableBackend`]. [`supported_kinds`] says which output types a
+//!   backend can create.
 //!
 //! Before any virtual device is removed (switching output, physical
 //! disconnect, shutdown) the manager sends a neutral report, so a game never
@@ -40,14 +42,29 @@ pub enum BackendStatus {
     Unavailable { reason: String },
 }
 
+/// Why a virtual controller couldn't be created or fed. The text is shown
+/// to users as is (Virtual Controller page, sidebar, Dashboard checklist),
+/// so every variant reads as a plain sentence; the engine log keeps the
+/// same text.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum OutputError {
-    #[error("virtual output backend unavailable: {0}")]
+    /// The driver isn't there or can't be opened; the reason is a sentence.
+    #[error("{0}")]
     Unavailable(String),
-    #[error("{0:?} output is not supported by this backend")]
+    #[error("{} output isn't available with this virtual controller driver.", kind_label(*.0))]
     UnsupportedMode(VirtualOutputKind),
-    #[error("backend error: {0}")]
+    /// The driver refused or failed a request; the detail is a sentence.
+    #[error("{0}")]
     Backend(String),
+}
+
+/// A virtual controller type as users see it.
+pub fn kind_label(kind: VirtualOutputKind) -> &'static str {
+    match kind {
+        VirtualOutputKind::Disabled => "No",
+        VirtualOutputKind::Xbox360 => "Xbox 360",
+        VirtualOutputKind::DualShock4 => "DualShock 4",
+    }
 }
 
 /// Opaque handle to a device created by a backend.
@@ -89,6 +106,15 @@ pub fn platform_backend() -> Box<dyn VirtualControllerBackend> {
     {
         Box::new(UnavailableBackend)
     }
+}
+
+/// The output types `backend` can create (once its driver is ready), in the
+/// order they are offered to the user.
+pub fn supported_kinds(backend: &dyn VirtualControllerBackend) -> Vec<VirtualOutputKind> {
+    [VirtualOutputKind::Xbox360, VirtualOutputKind::DualShock4]
+        .into_iter()
+        .filter(|k| backend.supports(*k))
+        .collect()
 }
 
 /// Neutral state: nothing pressed, sticks centred, triggers released.
@@ -223,6 +249,29 @@ impl VirtualOutputManager {
         }
     }
 
+    /// The type of the virtual device that exists now, if any (cheap; no
+    /// strings are built, unlike [`Self::status`]).
+    pub fn active_kind(&self) -> Option<VirtualOutputKind> {
+        self.active.map(|(k, _)| k)
+    }
+
+    /// Records that `kind` was requested but must not be created for this
+    /// controller, and why (shown as the output error). Any existing virtual
+    /// device is removed first, after a neutral report. Nothing is retried:
+    /// the next [`Self::set_mode`] decides again.
+    pub fn refuse(&mut self, kind: VirtualOutputKind, reason: String) {
+        self.requested = kind;
+        self.retry = None;
+        if let Some((_, handle)) = self.active {
+            // On failure the device stays known, so a later call removes it.
+            if self.remove(handle).is_ok() {
+                self.active = None;
+                self.player = None;
+            }
+        }
+        self.last_error = Some(reason);
+    }
+
     /// Switches the output mode.
     ///
     /// The existing virtual device is disconnected first. If that fails, the
@@ -310,7 +359,7 @@ impl VirtualOutputManager {
     fn device_failed(&mut self, handle: VirtualDeviceHandle, e: &OutputError, now: Instant) {
         let _ = self.backend.disconnect(handle);
         self.active = None;
-        let msg = format!("The virtual controller stopped working ({e}). NEXUS will try again.");
+        let msg = format!("The virtual controller stopped working: {e} NEXUS will try again.");
         self.last_error = Some(msg.clone());
         self.event = Some(OutputEvent::Failed(msg));
         self.schedule_retry(now);
@@ -731,11 +780,109 @@ mod tests {
     }
 
     #[test]
+    fn refusing_a_mode_removes_the_device_neutral_first_and_explains() {
+        let (mut m, calls, live) = manager();
+        let mut held = ControllerState::default();
+        held.buttons.south = true;
+        m.set_mode(VirtualOutputKind::DualShock4).unwrap();
+        assert_eq!(m.active_kind(), Some(VirtualOutputKind::DualShock4));
+        m.submit(&held);
+        m.refuse(
+            VirtualOutputKind::DualShock4,
+            "not for this controller".into(),
+        );
+        assert_eq!(m.active_kind(), None);
+        assert!(live.lock().unwrap().is_empty());
+        assert_eq!(
+            calls.lock().unwrap()[1..],
+            [
+                Call::Update(1, false),
+                Call::Update(1, true),
+                Call::Disconnect(1)
+            ],
+            "the held button is released before the device goes"
+        );
+        let st = m.status();
+        assert_eq!(st.requested, VirtualOutputKind::DualShock4);
+        assert_eq!(st.last_error.as_deref(), Some("not for this controller"));
+        assert!(!st.retrying, "a refusal is not retried by itself");
+        // Nothing reaches a device that does not exist.
+        let n = calls.lock().unwrap().len();
+        m.submit(&held);
+        m.keep_alive();
+        assert_eq!(calls.lock().unwrap().len(), n);
+        // A later request decides again.
+        m.set_mode(VirtualOutputKind::DualShock4).unwrap();
+        assert_eq!(m.active_kind(), Some(VirtualOutputKind::DualShock4));
+        assert_eq!(*live.lock().unwrap(), vec![2]);
+    }
+
+    #[test]
+    fn supported_kinds_lists_what_the_backend_can_create() {
+        assert_eq!(
+            supported_kinds(&Recording::default()),
+            vec![VirtualOutputKind::Xbox360, VirtualOutputKind::DualShock4]
+        );
+        assert_eq!(
+            supported_kinds(&Flaky::default()),
+            vec![VirtualOutputKind::Xbox360]
+        );
+        assert!(supported_kinds(&UnavailableBackend).is_empty());
+    }
+
+    #[test]
     fn neutral_state_translates_to_an_idle_xbox_report() {
         assert_eq!(
             translate::to_xusb(&ControllerState::default()),
             translate::XusbReport::default()
         );
+    }
+
+    #[test]
+    fn errors_shown_to_users_are_plain_sentences() {
+        let messages = [
+            OutputError::UnsupportedMode(VirtualOutputKind::DualShock4).to_string(),
+            OutputError::UnsupportedMode(VirtualOutputKind::Xbox360).to_string(),
+            OutputError::Unavailable(NO_DRIVER_REASON.into()).to_string(),
+            OutputError::Backend("ViGEmBus has no free controller slots.".into()).to_string(),
+        ];
+        assert_eq!(
+            messages[0],
+            "DualShock 4 output isn't available with this virtual controller driver."
+        );
+        assert_eq!(
+            messages[2], NO_DRIVER_REASON,
+            "the driver's reason, nothing added"
+        );
+        for m in &messages {
+            for raw in [
+                "DualShock4",
+                "Xbox360",
+                "backend error",
+                "unavailable:",
+                "{",
+                "Some(",
+            ] {
+                assert!(!m.contains(raw), "{m:?} contains {raw:?}");
+            }
+        }
+        // A failed device: one readable sentence with the cause.
+        let b = Flaky::default();
+        let fail = b.fail_updates.clone();
+        let mut m =
+            VirtualOutputManager::new(Box::new(b)).with_retry_base(Duration::from_millis(1));
+        m.set_mode(VirtualOutputKind::Xbox360).unwrap();
+        fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        m.submit(&ControllerState::default());
+        assert_eq!(
+            m.status().last_error.as_deref(),
+            Some("The virtual controller stopped working: device gone NEXUS will try again.")
+        );
+        // Asking for a type the driver can't make.
+        let mut m = VirtualOutputManager::new(Box::new(Flaky::default()));
+        let e = m.set_mode(VirtualOutputKind::DualShock4).unwrap_err();
+        assert!(matches!(e, OutputError::UnsupportedMode(_)));
+        assert_eq!(m.status().last_error.as_deref(), Some(messages[0].as_str()));
     }
 
     #[test]

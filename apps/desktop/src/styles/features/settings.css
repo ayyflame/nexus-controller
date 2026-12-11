@@ -75,3 +75,7 @@
 .vc-fact-head { margin: 0 0 2px; font-size: var(--fs-small); font-weight: 600; color: var(--text-dim); display: flex; align-items: center; }
 .vc-facts > .map-link { align-self: flex-start; }
 @media (max-width: 1040px) { .vc-layout { grid-template-columns: 1fr; } }
+
+/* Controller appearance: native colour pickers, sized like the app's controls. */
+.color-input { width: 44px; height: 28px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.color-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

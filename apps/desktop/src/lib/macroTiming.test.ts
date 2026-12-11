@@ -69,7 +69,9 @@ test("same-button presses that would merge are flagged", () => {
   const boundary = mergeRisks(yy(50, 0), "repeatWhileHeld", 0);
   assert.deepEqual(boundary.map((r) => [r.after, r.repeat, r.gapMs]), [[1, true, 0]]);
   assert.deepEqual(mergeRisks(yy(50, 0), "repeatWhileHeld", 30), [], "the pause provides the gap");
-  assert.deepEqual(mergeRisks(yy(50, 0), "once", 0), [], "Play Once has no repeat boundary");
+  assert.deepEqual(mergeRisks(yy(50, 0), "once", 0), [], "Play Once (one pass) has no repeat boundary");
+  assert.equal(mergeRisks(yy(50, 0), "once", 0, 3).length, 1, "Play Once with 3 passes repeats, so it has one");
+  assert.deepEqual(mergeRisks(yy(50, 0), "once", 30, 3), [], "the pause between passes provides the gap");
   assert.equal(mergeRisks(yy(50, 0), "toggle", 10).length, 1, "Toggle loops too");
   // Different buttons never merge.
   const xy: MacroStep[] = [{ id: "a", buttons: ["west"], holdMs: 50, delayAfterMs: 0 }, { id: "b", buttons: ["north"], holdMs: 50, delayAfterMs: 0 }];

@@ -2,9 +2,15 @@
 //! a second (a cheap query that opens nothing; the program behind it is
 //! looked up only when the window changes) and applies a profile when a
 //! configured game is focused, restoring the previous profile afterwards.
+//!
+//! The same loop applies the profile chosen for a controller type
+//! (Profiles › "Use for a DualShock 4") when the connected controllers
+//! change; a game's profile, while in effect, wins.
 
 use crate::AppState;
 use nexus_app_detect::{AutoSwitcher, ForegroundWatcher, RecentPrograms};
+use nexus_controller_core::ControllerModel;
+use nexus_profile_manager::ControllerSwitch;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -37,6 +43,8 @@ impl GameWatch {
             .spawn(move || {
                 let mut switcher = AutoSwitcher::new(SETTLE, &[own_exe.as_str()]);
                 let mut watcher = ForegroundWatcher::default();
+                // The controller part of automatic switching.
+                let mut controllers = ControllerSwitch::default();
                 while !flag.load(Ordering::Acquire) {
                     std::thread::sleep(POLL);
                     let Some(state) = app.try_state::<AppState>() else {
@@ -46,6 +54,7 @@ impl GameWatch {
                     seen.lock().unwrap_or_else(|e| e.into_inner()).record(&fg);
                     if !state.auto_switch.load(Ordering::Acquire) {
                         switcher.reset();
+                        controllers.reset();
                         continue;
                     }
                     let Ok(mut store) = state.store.lock() else {
@@ -62,6 +71,23 @@ impl GameWatch {
                             .iter()
                             .find(|p| p.games.iter().any(|g| g == exe))
                             .map(|p| p.id)
+                    });
+                    // Controllers plugged in or out since the last poll: the
+                    // profile chosen for their type, unless a game's is on.
+                    let models: Vec<ControllerModel> = state
+                        .engine
+                        .status()
+                        .devices
+                        .iter()
+                        .map(|d| d.device.model)
+                        .collect();
+                    let target = target.or_else(|| {
+                        controllers.update(
+                            &models,
+                            |f| store.controller_profile(f).ok().flatten(),
+                            active.id,
+                            switcher.game_profile_in_effect(),
+                        )
                     });
                     if let Some(id) = target {
                         if let Ok(profile) = store.set_active_profile(id) {

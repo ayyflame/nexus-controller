@@ -73,7 +73,8 @@ export function commonValue(steps: MacroStep[], ids: readonly string[], key: "ho
 /** A place where two presses of the same button are too close together, so a
  *  game may see one long press instead of two. `after` is the index of the
  *  action whose wait is too short; `repeat` marks the loop boundary (last
- *  action → first action, gap = last wait + pause between repeats). */
+ *  action → first action, gap = last wait + pause between repeats), which
+ *  exists in the looping modes and in Play Once with a repeat count above 1. */
 export interface MergeRisk {
   after: number;
   repeat: boolean;
@@ -86,7 +87,7 @@ export interface MergeRisk {
 const shared = (a: MacroStep, b: MacroStep) =>
   kindOf(a) === "hold" || kindOf(b) === "release" ? [] : a.buttons.filter((x) => b.buttons.includes(x));
 
-export function mergeRisks(steps: MacroStep[], mode: PlaybackMode, repeatDelayMs: number): MergeRisk[] {
+export function mergeRisks(steps: MacroStep[], mode: PlaybackMode, repeatDelayMs: number, repeatCount = 1): MergeRisk[] {
   const out: MergeRisk[] = [];
   for (let i = 0; i + 1 < steps.length; i++) {
     const same = shared(steps[i]!, steps[i + 1]!);
@@ -94,7 +95,8 @@ export function mergeRisks(steps: MacroStep[], mode: PlaybackMode, repeatDelayMs
       out.push({ after: i, repeat: false, gapMs: steps[i]!.delayAfterMs, buttons: same });
     }
   }
-  if (mode !== "once" && steps.length > 0) {
+  // Looping modes repeat; Play Once does too when it makes several passes.
+  if ((mode !== "once" || repeatCount > 1) && steps.length > 0) {
     const last = steps[steps.length - 1]!;
     const same = shared(last, steps[0]!);
     const gap = last.delayAfterMs + repeatDelayMs;

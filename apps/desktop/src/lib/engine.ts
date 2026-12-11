@@ -1,4 +1,4 @@
-import type { ProfileMeta } from "./profileManager";
+import type { ControllerFamily, ControllerProfiles, ProfileMeta } from "./profileManager";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -40,6 +40,8 @@ export const engineApi = {
   getStatus: () => invoke<EngineStatus>("get_status"),
   getDefaultProfile: () => invoke<number | null>("get_default_profile"),
   setDefaultProfile: (id: number | null) => invoke<number | null>("set_default_profile", { id }),
+  setControllerProfile: (family: ControllerFamily, id: number | null) =>
+    invoke<ControllerProfiles>("set_controller_profile", { family, id }),
   checkVirtualOutput: () => invoke<OutputCheck>("check_virtual_output"),
   getWindowsIntegration: () => invoke<WindowsIntegration>("get_windows_integration"),
   setWindowBehaviour: (behaviour: WindowBehaviour) => invoke<WindowsIntegration>("set_window_behaviour", { behaviour }),

@@ -106,7 +106,7 @@ export function SequenceEditor({ history, initialSource = "record", library = []
     return last.kind === "hold" ? [...before, ...last.buttons.filter((b) => !before.includes(b))]
       : last.kind === "release" ? before.filter((b) => !last.buttons.includes(b)) : before;
   })() : [];
-  const risks = mergeRisks(steps, mode, repeatDelayMs);
+  const risks = mergeRisks(steps, mode, repeatDelayMs, repeatCount);
   const riskyWaits = new Set(risks.filter((r) => !r.repeat).map((r) => r.after));
   const selectedIndex = steps.findIndex((s) => s.id === selectedId);
   const selected = selectedIndex >= 0 ? steps[selectedIndex]! : null;

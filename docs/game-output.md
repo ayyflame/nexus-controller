@@ -14,6 +14,8 @@ DualSense (USB)  →  processing  →  remaps / layers  →  macros  →  virtua
 
 ## What games receive
 
+This page describes **Xbox 360 output**. DualShock 4 output (games with PlayStation controller support; same buttons by position, PlayStation names) is described in [`virtual-output.md`](virtual-output.md#dualshock-4-output) and is not yet verified on Windows.
+
 | DualSense | Xbox 360 controller | Notes |
 |---|---|---|
 | Cross / Circle / Square / Triangle | A / B / X / Y | |

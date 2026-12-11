@@ -77,12 +77,14 @@ function driverStep({ status }: ReadinessInput): ReadyStep {
 }
 
 function outputStep({ status, consent }: ReadinessInput): ReadyStep {
-  const title = "Virtual Xbox 360 controller turned on";
+  const title = "Virtual controller turned on";
   if (!status || consent === null) return { id: "output", title, state: "waiting", detail: "Checking…" };
-  if (consent && status.requestedOutput === "xbox360") return { id: "output", title, state: "done", detail: "On (Xbox 360)." };
+  if (consent && status.requestedOutput !== "disabled") {
+    return { id: "output", title, state: "done", detail: status.requestedOutput === "dualShock4" ? "On (DualShock 4)." : "On (Xbox 360)." };
+  }
   return {
     id: "output", title, state: "todo",
-    detail: "Turn on Use the experimental virtual controller and choose Xbox 360.",
+    detail: "Turn on Use the experimental virtual controller and choose Xbox 360 (or DualShock 4 for games that need a PlayStation controller).",
     action: { label: "Open Virtual Controller", ...OUTPUT_TAB },
   };
 }
@@ -91,6 +93,10 @@ function gamesStep(i: ReadinessInput, ready: boolean): ReadyStep {
   const title = "Games can see it";
   const out = i.device?.output;
   if (!ready) return { id: "games", title, state: "waiting", detail: "Finish the steps above first." };
+  if (out?.active === "dualShock4") {
+    // No player slots and no XInput read-back for a DualShock 4.
+    return { id: "games", title, state: "done", detail: "A virtual DualShock 4 is connected. Games with PlayStation controller support see it; games that read only Xbox controllers don't. Check it in joy.cpl (listed as Wireless Controller).", action: { label: "Open Virtual Controller", ...OUTPUT_TAB } };
+  }
   if (out?.active) {
     const slot = out.playerIndex;
     if (slot === null || slot === 0) {

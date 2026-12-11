@@ -159,6 +159,12 @@ impl AutoSwitcher {
         }
     }
 
+    /// A game's profile is applied right now (it is restored when the game
+    /// loses focus). Other automatic switches wait until then.
+    pub fn game_profile_in_effect(&self) -> bool {
+        self.game_profile.is_some()
+    }
+
     /// Forget any game in progress (e.g. when switching is turned off).
     pub fn reset(&mut self) {
         self.home = None;
@@ -363,6 +369,22 @@ mod tests {
         let mut sim = Sim::new();
         assert_eq!(sim.focus(exe("game.exe"), 1500), vec![GAME]);
         assert_eq!(sim.focus(exe("explorer.exe"), 1500), vec![HOME]);
+    }
+
+    #[test]
+    fn game_profile_in_effect_while_the_game_has_focus() {
+        let mut sim = Sim::new();
+        assert!(!sim.s.game_profile_in_effect());
+        sim.focus(exe("game.exe"), 1500);
+        assert!(sim.s.game_profile_in_effect());
+        sim.focus(exe("explorer.exe"), 1500);
+        assert!(
+            !sim.s.game_profile_in_effect(),
+            "restored: other switches may happen again"
+        );
+        sim.focus(exe("game.exe"), 1500);
+        sim.s.reset();
+        assert!(!sim.s.game_profile_in_effect());
     }
 
     #[test]

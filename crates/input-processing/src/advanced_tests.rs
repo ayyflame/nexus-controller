@@ -514,6 +514,97 @@ fn conflicts_are_reported() {
 }
 
 #[test]
+fn conflicts_name_buttons_as_players_know_them() {
+    let mut c = layered();
+    c.layers.push(MappingLayer {
+        name: "Dup".into(),
+        activator: c.layers[0].activator,
+        mode: LayerMode::Hold,
+        remap: vec![],
+    });
+    let msgs: Vec<String> = find_conflicts(&c, &[])
+        .into_iter()
+        .map(|c| c.message)
+        .collect();
+    let dup = msgs.iter().find(|m| m.contains("same button")).unwrap();
+    let label = crate::config::button_label(c.layers[0].activator);
+    assert!(dup.contains(label), "{dup}");
+    // No Rust identifiers such as "LeftShoulder" in any message.
+    for m in &msgs {
+        for b in Button::ALL {
+            assert!(!m.contains(&format!("{b:?}")), "{m}");
+        }
+    }
+}
+
+#[test]
+fn a_button_remapped_twice_is_reported() {
+    let mut c = ProcessingConfig::default();
+    c.remap = vec![
+        RemapRule::new(Button::South, Some(Button::East)),
+        RemapRule::new(Button::South, Some(Button::West)),
+        RemapRule::new(Button::South, None),
+    ];
+    let msgs: Vec<String> = find_conflicts(&c, &[])
+        .into_iter()
+        .map(|c| c.message)
+        .collect();
+    assert_eq!(
+        msgs,
+        vec!["Cross has more than one remapping; only the first one works.".to_owned()],
+        "reported once, however many extra rules"
+    );
+    // What actually runs matches the message: the first rule.
+    assert_eq!(
+        c.sanitized().remap,
+        vec![RemapRule::new(Button::South, Some(Button::East))]
+    );
+    // Also inside a layer.
+    let mut l = ProcessingConfig::default();
+    l.layers.push(MappingLayer {
+        name: "Aim".into(),
+        activator: Button::LeftTrigger,
+        mode: LayerMode::Hold,
+        remap: vec![
+            RemapRule::new(Button::North, Some(Button::South)),
+            RemapRule::new(Button::North, Some(Button::East)),
+        ],
+    });
+    let msgs: Vec<String> = find_conflicts(&l, &[])
+        .into_iter()
+        .map(|c| c.message)
+        .collect();
+    assert!(msgs.iter().any(|m| m == "In the layer “Aim”, Triangle has more than one remapping; only the first one works."), "{msgs:?}");
+}
+
+#[test]
+fn combinations_and_gyro_buttons_that_start_macros_are_reported() {
+    let mut c = ProcessingConfig::default();
+    c.combos.push(ComboRule {
+        buttons: vec![Button::LeftShoulder, Button::RightShoulder],
+        sends: vec![Button::North],
+        hide_inputs: true,
+    });
+    c.gyro.enabled = true;
+    c.gyro.activation = GyroActivation::WhileHeld;
+    c.gyro.button = Some(Button::LeftTrigger);
+    let msgs: Vec<String> = find_conflicts(&c, &[Button::RightShoulder, Button::LeftTrigger])
+        .into_iter()
+        .map(|c| c.message)
+        .collect();
+    assert!(msgs.iter().any(|m| m.starts_with("R1 starts a macro and is also part of the combination L1 + R1")), "{msgs:?}");
+    assert!(
+        msgs.iter()
+            .any(|m| m == "L2 controls the gyro and also starts a macro."),
+        "{msgs:?}"
+    );
+    assert!(
+        find_conflicts(&c, &[]).is_empty(),
+        "no macros, nothing to report"
+    );
+}
+
+#[test]
 fn sanitize_limits_layers_and_extra_actions() {
     let mut c = ProcessingConfig::default();
     for b in [
@@ -762,4 +853,50 @@ fn combinations_are_sanitised_and_older_profiles_load() {
     }
     .sanitized();
     assert_eq!(many.combos.len(), MAX_COMBOS);
+}
+
+#[test]
+fn inputs_hidden_from_outside_reach_neither_games_nor_their_remap() {
+    let mut c = ProcessingConfig::passthrough();
+    c.remap = vec![RemapRule::new(Button::RightStick, Some(Button::North))];
+    let mut p = ConfiguredProcessor::new(&c);
+    let r3 = with(&[Button::RightStick, Button::South]);
+    let out = step(&mut p, &r3, Instant::now());
+    assert!(
+        out.buttons.north && out.buttons.south,
+        "remap works normally"
+    );
+    p.set_hidden_inputs(Button::RightStick.bit());
+    let out = step(&mut p, &r3, Instant::now());
+    assert!(
+        !out.buttons.north && !out.buttons.right_stick,
+        "hidden: no remap, no button"
+    );
+    assert!(out.buttons.south, "other buttons unaffected");
+    p.set_hidden_inputs(0);
+    assert!(step(&mut p, &r3, Instant::now()).buttons.north);
+}
+
+#[test]
+fn a_remapped_macro_trigger_is_reported_once() {
+    let mut c = ProcessingConfig::default();
+    c.remap = vec![RemapRule::new(Button::RightStick, Some(Button::North))];
+    c.layers.push(MappingLayer {
+        name: "Aim".into(),
+        activator: Button::LeftTrigger,
+        mode: LayerMode::Hold,
+        remap: vec![RemapRule::new(Button::RightStick, Some(Button::East))],
+    });
+    let msgs: Vec<String> = find_conflicts(&c, &[Button::RightStick])
+        .into_iter()
+        .map(|c| c.message)
+        .collect();
+    let hits: Vec<&String> = msgs
+        .iter()
+        .filter(|m| m.starts_with("R3 starts a macro and is also remapped"))
+        .collect();
+    assert_eq!(hits.len(), 1, "{msgs:?}");
+    assert!(find_conflicts(&c, &[])
+        .iter()
+        .all(|m| !m.message.contains("starts a macro")));
 }

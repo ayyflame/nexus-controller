@@ -15,7 +15,7 @@ import { outputSummary } from "../lib/outputStatus";
 import { VIGEMBUS_RELEASES } from "../lib/readiness";
 import {
   hidHideLine, nextOption, OUTPUT_LABEL, outputOptions, STATE_LABEL, technicalFacts, vigemLine,
-  type FactSource, type OutputOption,
+  type FactSource, type OutputOption, supportedOutputs, windowsCheck,
 } from "../lib/virtualControllerView";
 import type { VirtualOutputKind } from "../types/engine";
 
@@ -40,6 +40,7 @@ export function VirtualControllerPage() {
 
   const requested = status?.requestedOutput ?? "disabled";
   const active = device?.output.active ?? null;
+  const check = windowsCheck(active);
   const driverReady = !!status && backendReady(status.outputBackendStatus);
   const summary = outputSummary({ output: device?.output ?? null, requested, consent, driverReady });
   const outputError = device?.output.lastError ?? null;
@@ -124,17 +125,20 @@ export function VirtualControllerPage() {
                 </div>
               )}
             </div>
-            <OutputChoice options={outputOptions({ requested, active, consent, ready })} pending={pending} onChoose={(k) => void choose(k)} />
+            <OutputChoice options={outputOptions({ requested, active, consent, ready, supported: supportedOutputs(status) })} pending={pending} onChoose={(k) => void choose(k)} />
             <div className="kv-row"><span className="muted">Saved in profile “{profile?.name ?? "…"}”</span><span>{profile ? OUTPUT_LABEL[profile.virtualOutput] : "…"}</span></div>
             <div className="kv-row"><span className="muted">Virtual controller now</span>
               <span className={summary.tone === "ok" ? "ok-text" : summary.tone === "warn" ? "warn-text" : undefined}>{summary.text}</span></div>
             {summary.detail && !outputError && <div className={summary.tone === "warn" ? "notice warn small" : "muted small"}>{summary.detail}</div>}
             {outputError && <div className="notice error" role="alert">{outputError}</div>}
             {error && <div className="notice error" role="alert">{error}</div>}
-            {active && (
+            {check && (
               <p className="muted small vc-check">
-                <Icon name="checkCircle" size={14} /> <span>Check it in Windows: press <kbd>Win</kbd> + <kbd>R</kbd>, type <code>joy.cpl</code> and press Enter. “Controller (XBOX 360 For Windows)”
-                should be listed; its Properties page shows the buttons NEXUS sends, including macros. Live Viewer › <button type="button" className="map-link" onClick={() => go("live-viewer", "output")}>Output Check</button> compares them for you.</span>
+                <Icon name="checkCircle" size={14} /> <span>Check it in Windows: press <kbd>Win</kbd> + <kbd>R</kbd>, type <code>joy.cpl</code> and press Enter. “{check.listedAs}”
+                should be listed; its Properties page shows the buttons NEXUS sends, including macros.{" "}
+                {check.outputCheck
+                  ? <>Live Viewer › <button type="button" className="map-link" onClick={() => go("live-viewer", "output")}>Output Check</button> compares them for you.</>
+                  : <>Output Check reads Xbox controllers only, so check a DualShock 4 here. A physical DualShock 4 has the same name: the virtual one is listed only while NEXUS runs.</>}</span>
               </p>
             )}
           </Panel>
@@ -159,7 +163,7 @@ export function VirtualControllerPage() {
             </Advanced>
           </Panel>
 
-          <DoubleInputPanel outputActive={!!active} controllerConnected={!!device} />
+          <DoubleInputPanel active={active} controllerConnected={!!device} />
         </div>
 
         <aside className="vc-col" aria-label="Controller details">
@@ -195,7 +199,7 @@ export function VirtualControllerPage() {
   );
 }
 
-/** The output choice: Off, Xbox 360, DualShock 4 (not available yet). Arrow keys move between the available ones. */
+/** The output choice: Off, Xbox 360, DualShock 4. Arrow keys move between the available ones. */
 function OutputChoice({ options, pending, onChoose }: {
   options: OutputOption[]; pending: VirtualOutputKind | "consent" | null; onChoose: (k: VirtualOutputKind) => void;
 }) {
@@ -266,15 +270,18 @@ function TechnicalDetails() {
 }
 
 /** Optional HidHide guide. NEXUS never installs HidHide or changes its settings. */
-function DoubleInputPanel({ outputActive, controllerConnected }: { outputActive: boolean; controllerConnected: boolean }) {
+function DoubleInputPanel({ active, controllerConnected }: { active: VirtualOutputKind | null; controllerConnected: boolean }) {
   const { status, appInfo } = useEngine();
+  const outputActive = active !== null;
+  const ds4 = active === "dualShock4";
   const hidhide = status?.drivers.hidhide;
   const advice = doubleInputAdvice({ hidhide, outputActive, controllerConnected });
   const line = hidHideLine({ hidhide, outputActive });
   return (
     <Panel title="Avoid double input (optional)">
       <p className="muted small">
-        Games and Steam can see <b>both</b> your physical DualSense or DualShock 4 and the virtual Xbox controller, so a press may count twice.
+        Games and Steam can see <b>both</b> your physical DualSense or DualShock 4 and the virtual controller, so a press may count twice.
+        {ds4 && " With DualShock 4 output this is more likely: games that read PlayStation controllers see two of them."}
         HidHide, a free optional driver by the same developer as ViGEmBus, can hide your controller from games while NEXUS keeps reading it.
         NEXUS never installs HidHide or changes its settings; you set it up once in HidHide's own app. It is not required.
       </p>
@@ -303,9 +310,12 @@ function DoubleInputPanel({ outputActive, controllerConnected }: { outputActive:
         <ol className="small driver-steps">
           <li>Start <b>HidHide Configuration Client</b> from the Start menu.</li>
           <li><b>Applications</b> tab: click <b>+</b> and choose the NEXUS program (path above). Only NEXUS goes here: not Steam, not games.</li>
-          <li><b>Devices</b> tab: tick <b>DualSense Wireless Controller</b> (a DualShock 4 is listed as <b>Wireless Controller</b>). Do <b>not</b> tick the Xbox 360 controller; that one is NEXUS's output.</li>
+          <li><b>Devices</b> tab: tick <b>DualSense Wireless Controller</b> (a DualShock 4 is listed as <b>Wireless Controller</b>).{" "}
+            {ds4
+              ? <>NEXUS's virtual DualShock 4 is <b>also</b> listed as <b>Wireless Controller</b>: do <b>not</b> tick it, or games see no controller. To tell them apart, unplug your controller: the entry that disappears is yours.</>
+              : <>Do <b>not</b> tick the Xbox 360 controller; that one is NEXUS's output.</>}</li>
           <li>Tick <b>Enable device hiding</b>.</li>
-          <li>Check: in NEXUS the controller stays connected. In <code>joy.cpl</code> (Win + R) only “Controller (XBOX 360 For Windows)” is listed.</li>
+          <li>Check: in NEXUS the controller stays connected. In <code>joy.cpl</code> (Win + R) only {ds4 ? "one “Wireless Controller” (NEXUS's)" : "“Controller (XBOX 360 For Windows)”"} is listed.</li>
         </ol>
         <p className="muted small">
           While hiding is on, games see <b>no</b> controller when NEXUS is closed. Untick <b>Enable device hiding</b> when you play without NEXUS.

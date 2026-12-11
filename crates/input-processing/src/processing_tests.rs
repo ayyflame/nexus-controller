@@ -390,3 +390,35 @@ fn config_json_is_stable_and_tolerant() {
     assert_eq!(remap.remap[0].to, None);
     assert_eq!(remap.remap[1].to, Some(Button::North));
 }
+
+/// Every button remapped to every button (19 × 19), and every button
+/// disabled: pressing the source produces exactly the target and nothing
+/// else (Phase 4 regression matrix). D-pad, stick clicks and the analog
+/// triggers are buttons here like the face buttons.
+#[test]
+fn remap_matrix_every_source_to_every_target() {
+    for from in Button::ALL {
+        for to in Button::ALL.into_iter().map(Some).chain([None]) {
+            let out = run(&remap(&[(from, to)]), pressed(&[from]));
+            let got = Button::mask_of(&out);
+            let want = to.map_or(0, Button::bit);
+            assert_eq!(
+                got,
+                want,
+                "{from:?} → {to:?}: pressed {:?}",
+                Button::from_mask(got).collect::<Vec<_>>()
+            );
+            // A trigger target is pressed fully; any other trigger stays at rest.
+            for (b, v) in [
+                (Button::LeftTrigger, out.left_trigger.value),
+                (Button::RightTrigger, out.right_trigger.value),
+            ] {
+                let expect = if to == Some(b) { 1.0 } else { 0.0 };
+                assert!(close(v, expect), "{from:?} → {to:?}: {b:?} at {v}");
+            }
+            // Released: nothing stays pressed.
+            let idle = run(&remap(&[(from, to)]), ControllerState::default());
+            assert_eq!(Button::mask_of(&idle), 0, "{from:?} → {to:?} released");
+        }
+    }
+}

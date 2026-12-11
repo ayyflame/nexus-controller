@@ -23,7 +23,7 @@ import {
   checkProgress, feed, goTo, markFailed, retry, startTest, stepsFor, summary, type TestState,
 } from "../lib/diagTest";
 import { engineApi } from "../lib/engine";
-import { connectionLabel, describeDeviceEvent, durationText, formatLabel, modelLabel, modelWithRevision, usbIdText } from "../lib/format";
+import { connectionLabel, describeDeviceEvent, deviceEventDetail, durationText, formatLabel, modelLabel, modelWithRevision, usbIdText } from "../lib/format";
 import { BUTTONS } from "../lib/macros";
 import { withDefaults } from "../lib/processing";
 import type { ControllerModel, ControllerState, DeviceSnapshot, Macro, MacroButton, ProcessingConfig } from "../types/engine";
@@ -444,7 +444,7 @@ function HealthTab({ device }: { device: DeviceSnapshot }) {
         {deviceEvents.length === 0 ? <p className="muted">No connection events since NEXUS started.</p> : (
           <ul className="lv-events">
             {deviceEvents.slice(-30).reverse().map((e, i) => (
-              <li key={`${e.at}-${i}`}><span className="mono muted">{new Date(e.at).toLocaleTimeString()}</span> {describeDeviceEvent(e.event)}</li>
+              <li key={`${e.at}-${i}`} title={deviceEventDetail(e.event) ?? undefined}><span className="mono muted">{new Date(e.at).toLocaleTimeString()}</span> {describeDeviceEvent(e.event)}</li>
             ))}
           </ul>
         )}

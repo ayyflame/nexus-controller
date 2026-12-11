@@ -15,9 +15,24 @@ export interface ProfileMeta {
   startup: number | null;
   /** The profile that can't be deleted. */
   protected: number;
+  /** The profile used when a controller of each type is connected. Missing
+   *  from builds older than per-controller profiles. */
+  controllers?: ControllerProfiles;
 }
 
-export const EMPTY_META: ProfileMeta = { pinned: [], lastUsedMs: {}, startup: null, protected: -1 };
+export type ControllerFamily = "dualSense" | "dualShock4";
+export type ControllerProfiles = Record<ControllerFamily, number | null>;
+
+export const EMPTY_META: ProfileMeta = {
+  pinned: [], lastUsedMs: {}, startup: null, protected: -1, controllers: { dualSense: null, dualShock4: null },
+};
+
+/** The controller types this profile is chosen for. */
+export function controllerTypesFor(meta: ProfileMeta, id: number): ControllerFamily[] {
+  const c = meta.controllers;
+  if (!c) return [];
+  return (["dualSense", "dualShock4"] as const).filter((f) => c[f] === id);
+}
 
 export type SortKey = "recent" | "name" | "modified" | "created";
 
@@ -125,7 +140,7 @@ export function compatibility(raw: Profile): Compatibility {
   if (reads.length) ds4.push("uses the Mute button, which a DualShock 4 doesn't have");
   if (p.feedback.playerLedsEnabled) ds4.push("player lights (a DualShock 4 has none)");
   const general: string[] = [];
-  if (raw.virtualOutput === "dualShock4") general.push("virtual DualShock 4 output isn't available yet, so games see no controller");
+  if (raw.virtualOutput === "dualShock4") general.push("uses DualShock 4 output, which games that read only Xbox controllers don't see");
   return { dualShock4: ds4, general };
 }
 

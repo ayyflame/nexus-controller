@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_META, compatibility, copyName, matches, organize, relativeTime, summary, type ProfileMeta } from "./profileManager.ts";
+import { EMPTY_META, compatibility, controllerTypesFor, copyName, matches, organize, relativeTime, summary, type ProfileMeta } from "./profileManager.ts";
 import { defaultProcessing } from "./processing.ts";
 import type { Profile, ProcessingConfig } from "../types/engine";
 
@@ -74,11 +74,21 @@ test("compatibility: a DualShock 4 has no Mute button and no player lights", () 
   assert.equal(compatibility(profile(5, "combo", {}, { combos: [{ buttons: ["mute", "south"], sends: ["home"], hideInputs: false }] })).dualShock4.length, 1);
   const leds = profile(6, "leds", {}, { feedback: { ...defaultProcessing().feedback, playerLedsEnabled: true } });
   assert.match(compatibility(leds).dualShock4[0]!, /player lights/);
-  assert.match(compatibility(profile(7, "ds4out", { virtualOutput: "dualShock4" })).general[0]!, /isn't available/);
+  assert.match(compatibility(profile(7, "ds4out", { virtualOutput: "dualShock4" })).general[0]!, /only Xbox controllers don.t see/);
 });
 
 test("copy names avoid every existing name", () => {
   assert.equal(copyName("Warzone", ["Warzone"]), "Warzone (copy)");
   assert.equal(copyName("Warzone", ["Warzone", "warzone (COPY)"]), "Warzone (copy 2)");
   assert.ok(copyName("x".repeat(40), []).length <= 40);
+});
+
+test("controller types a profile is chosen for", () => {
+  const meta = { ...EMPTY_META, controllers: { dualSense: 3, dualShock4: 7 } };
+  assert.deepEqual(controllerTypesFor(meta, 3), ["dualSense"]);
+  assert.deepEqual(controllerTypesFor(meta, 7), ["dualShock4"]);
+  assert.deepEqual(controllerTypesFor({ ...meta, controllers: { dualSense: 7, dualShock4: 7 } }, 7), ["dualSense", "dualShock4"]);
+  assert.deepEqual(controllerTypesFor(meta, 9), []);
+  const { controllers: _omit, ...older } = meta;
+  assert.deepEqual(controllerTypesFor(older, 3), [], "older builds send no choices");
 });

@@ -5,7 +5,7 @@ import { StatusStrip, StatusTile } from "../components/StatusTile";
 import { useControllerPhase, type Tone } from "../components/StatusPill";
 import { useEngine, usePrimaryDevice } from "../hooks/useEngine";
 import {
-  backendReady, connectionLabel, describeDeviceEvent, formatLabel, modelLabel, outputLabel, time,
+  backendReady, connectionLabel, describeDeviceEvent, deviceEventDetail, formatLabel, modelLabel, outputLabel, time,
 } from "../lib/format";
 import type { ControllerState } from "../types/engine";
 
@@ -147,7 +147,7 @@ export function Dashboard() {
                 {deviceEvents.map((e, i) => (
                   <li key={`${e.at}-${i}`} className={`event ev-${e.event.type}`}>
                     <span className="mono small muted">{time(e.at)}</span>
-                    <span>{describeDeviceEvent(e.event)}</span>
+                    <span title={deviceEventDetail(e.event) ?? undefined}>{describeDeviceEvent(e.event)}</span>
                   </li>
                 ))}
               </ul>

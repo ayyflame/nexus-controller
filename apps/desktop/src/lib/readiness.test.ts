@@ -88,3 +88,25 @@ test("the controller step names the connected model", () => {
   assert.equal(none.title, "Controller connected by USB");
   assert.match(none.detail ?? "", /DualShock 4/);
 });
+
+test("DualShock 4 output counts as turned on, and games-step advice fits a DualShock 4", () => {
+  const ds4 = all({
+    status: status({ requestedOutput: "dualShock4" }),
+    device: device({ output: { requested: "dualShock4", active: "dualShock4", playerIndex: null, retrying: false, lastError: null } }),
+  });
+  const out = step(ds4, "output");
+  assert.equal(out.state, "done");
+  assert.equal(out.detail, "On (DualShock 4).");
+  const games = step(ds4, "games");
+  assert.equal(games.state, "done");
+  assert.match(games.detail, /Wireless Controller/);
+  assert.doesNotMatch(games.detail, /player 1|Output Check/, "no XInput slot or read-back for a DualShock 4");
+  assert.equal(readyToPlay(readinessSteps(ds4)), true);
+  // Chosen, but refused for this controller: a problem with the reason.
+  const refused = all({
+    status: status({ requestedOutput: "dualShock4" }),
+    device: device({ output: { requested: "dualShock4", active: null, playerIndex: null, retrying: false, lastError: "Use Xbox 360 output for this controller." } }),
+  });
+  assert.equal(step(refused, "games").state, "problem");
+  assert.match(step(refused, "games").detail, /Use Xbox 360 output/);
+});

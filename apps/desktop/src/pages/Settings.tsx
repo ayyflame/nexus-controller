@@ -11,6 +11,8 @@ import { ReleaseNotes, UpdateActions } from "../components/UpdateBanner";
 import { Switch } from "../components/macro/common";
 import { ReportInspector } from "../components/ReportInspector";
 import { DEFAULT_BEHAVIOUR, closeText, startupView } from "../lib/windowsIntegration";
+import { Segmented } from "../components/controller/widgets";
+import { DEFAULT_APPEARANCE, PRESETS, useAppearance, type AppearancePreset } from "../lib/appearance";
 import type { HidDiagnostic, LogEntry, RawReport, WindowBehaviour, WindowsIntegration } from "../types/engine";
 
 function UpdatesCard() {
@@ -106,6 +108,41 @@ function WindowsCard() {
       <p className="small muted" style={{ marginTop: 8 }}>
         Only one copy of NEXUS runs at a time: opening it again brings back this window. Window size and position are
         remembered. Quitting releases every button and removes the virtual controller before NEXUS closes.
+      </p>
+    </div>
+  );
+}
+
+/** How the 3D DualSense looks (this PC only; not part of any profile). */
+function AppearanceCard() {
+  const [a, set] = useAppearance();
+  return (
+    <div className="card">
+      <h2>Controller appearance</h2>
+      <Row label="DualSense colour">
+        <Segmented label="DualSense colour" value={a.preset}
+          options={PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+          onChange={(preset: AppearancePreset) => set({ ...a, preset })} />
+      </Row>
+      {a.preset === "custom" && <>
+        <Row label="Body">
+          <input type="color" className="color-input" aria-label="Body colour" value={a.body}
+            onChange={(e) => set({ ...a, body: e.target.value })} />
+        </Row>
+        <Row label="Symbols and lettering">
+          <input type="color" className="color-input" aria-label="Symbols and lettering colour" value={a.print}
+            onChange={(e) => set({ ...a, print: e.target.value })} />
+        </Row>
+      </>}
+      <div className="row gap-sm" style={{ marginTop: 8 }}>
+        <button type="button" className="btn-ghost small" onClick={() => set(DEFAULT_APPEARANCE)}
+          disabled={a.preset === DEFAULT_APPEARANCE.preset && a.body === DEFAULT_APPEARANCE.body && a.print === DEFAULT_APPEARANCE.print}>
+          Restore default
+        </button>
+      </div>
+      <p className="small muted" style={{ marginTop: 8 }}>
+        Only how the 3D controller looks in NEXUS on this PC; games and profiles aren't affected. The DualShock 4 model
+        is always shown in its own colours.
       </p>
     </div>
   );
@@ -344,6 +381,7 @@ export function Settings() {
                 <p className="settings-note">Profiles and macros are stored separately from the program, so updates and reinstalls keep them.</p>
               </div>
               <WindowsCard />
+              <AppearanceCard />
             </div>
           </Section>
 

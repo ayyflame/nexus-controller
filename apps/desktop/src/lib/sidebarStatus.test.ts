@@ -25,3 +25,13 @@ test("the sidebar says whether games get NEXUS's output, and why not", () => {
   assert.equal(failed.tone, "error");
   assert.equal(failed.tip, "No free slot");
 });
+
+test("with DualShock 4 output the sidebar names it, and the tip says who sees it", () => {
+  const ds4 = status({ requestedOutput: "dualShock4" });
+  const on = outputLine(ds4, device({ active: "dualShock4", playerIndex: null }));
+  assert.deepEqual([on.label, on.tone], ["DS4 output: on", "ok"]);
+  assert.match(on.tip, /PlayStation controller support/);
+  assert.equal(outputLine(ds4, null).label, "DS4 output: waiting");
+  const refused = outputLine(ds4, device({ active: null, retrying: false, lastError: "Use Xbox 360 output for this controller." }));
+  assert.deepEqual([refused.label, refused.tone, refused.tip], ["DS4 output: not connected", "error", "Use Xbox 360 output for this controller."]);
+});

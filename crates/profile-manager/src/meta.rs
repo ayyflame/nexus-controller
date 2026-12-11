@@ -24,6 +24,8 @@ pub struct ProfileMeta {
     pub startup: Option<i64>,
     /// The profile that can't be deleted (see `protected_profile`).
     pub protected: i64,
+    /// The profile used when a controller of each type is connected.
+    pub controllers: crate::ControllerProfiles,
 }
 
 impl ProfileStore {
@@ -57,6 +59,7 @@ impl ProfileStore {
             last_used_ms,
             startup: self.default_profile()?,
             protected: self.protected_profile()?,
+            controllers: self.controller_profiles()?,
         })
     }
 

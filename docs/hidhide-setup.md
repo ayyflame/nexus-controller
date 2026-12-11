@@ -24,10 +24,11 @@ The same steps are shown in NEXUS: **Virtual Controller › Avoid double input (
    - Add **only NEXUS**. Do not add Steam or games, or they would see the DualSense again.
 3. **Devices** tab: tick **DualSense Wireless Controller**. The *Gaming devices only* filter helps you find it.
    - Do **not** tick the Xbox 360 controller: that is NEXUS's output, which games should see.
+   - With **DualShock 4 output**, NEXUS's virtual controller is listed as **Wireless Controller**, the same name as a physical DualShock 4. Do **not** tick it, or games see no controller. To tell them apart, unplug your controller: the entry that disappears is yours.
 4. Tick **Enable device hiding**.
 5. Check the result:
    - NEXUS still shows the DualSense as connected.
-   - `joy.cpl` (Win + R) lists only **Controller (XBOX 360 For Windows)**.
+   - `joy.cpl` (Win + R) lists only **Controller (XBOX 360 For Windows)** (with DualShock 4 output: only NEXUS's **Wireless Controller**).
    - A gamepad tester or Steam shows one controller.
 
 ## Things to know

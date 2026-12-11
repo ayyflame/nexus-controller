@@ -15,5 +15,14 @@ serde.workspace = true
 thiserror.workspace = true
 
 [target."cfg(windows)".dependencies]
-vigem-client = "0.1.4"
+# `unstable_ds4` adds the DualShock 4 target (DS4_SUBMIT_REPORT). Its IOCTL
+# code, target type and report layout match ViGEmBus 1.22's own headers; see
+# docs/virtual-output.md › DualShock 4 output.
+vigem-client = { version = "0.1.4", features = ["unstable_ds4"] }
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_Security"] }
+
+[dev-dependencies]
+# Only for the Windows-only DualShock 4 loopback check (tests/ds4_hid_loopback.rs):
+# NEXUS's own HID reader and DualShock 4 parser read the virtual device back.
+nexus-device-manager.workspace = true
+nexus-dualshock4.workspace = true

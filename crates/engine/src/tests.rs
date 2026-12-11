@@ -546,6 +546,41 @@ fn macro_trigger_uses_physical_button_even_when_remapped() {
 }
 
 #[test]
+fn a_hidden_macro_trigger_that_is_also_remapped_leaks_nothing() {
+    // R3 starts the macro and hides itself from games. R3 is also remapped to
+    // Triangle: while R3 is held, games must get the macro (Cross), not the
+    // remapped Triangle.
+    let (backend, e) = connected_engine();
+    let mut cfg = nexus_input_processing::ProcessingConfig::passthrough();
+    cfg.remap = vec![nexus_input_processing::RemapRule::new(
+        MacroButton::RightStick,
+        Some(MacroButton::North),
+    )];
+    e.set_processing(cfg);
+    e.set_macros(vec![jump_macro(PlaybackMode::RepeatWhileHeld)]);
+    backend.push_report(PATH, report(&[]));
+    backend.push_report(PATH, report(&[R3]));
+    let s = wait_status(&e, "macro", |s| !s.devices[0].playing_macros.is_empty());
+    let out = s.devices[0].processed.unwrap();
+    assert!(out.buttons.south, "macro output");
+    assert!(
+        !out.buttons.north,
+        "the hidden trigger's remap must not reach games"
+    );
+    assert!(!out.buttons.right_stick);
+    // With the macro turned off, the remap works as usual.
+    let mut off = jump_macro(PlaybackMode::RepeatWhileHeld);
+    off.enabled = false;
+    e.set_macros(vec![off]);
+    backend.push_report(PATH, report(&[]));
+    backend.push_report(PATH, report(&[R3]));
+    let s = wait_status(&e, "remap", |s| {
+        s.devices[0].processed.is_some_and(|p| p.buttons.north)
+    });
+    assert!(!s.devices[0].processed.unwrap().buttons.south);
+}
+
+#[test]
 fn pipeline_latency_is_measured() {
     let (backend, e) = connected_engine();
     for _ in 0..70 {
@@ -3571,6 +3606,11 @@ fn editing_settings_keeps_a_toggled_layer_and_switching_profile_resets_it() {
 
 #[path = "ds4_tests.rs"]
 mod ds4;
+
+// ---- Virtual DualShock 4 output (synthetic reports, recording backend) -----
+
+#[path = "ds4_output_tests.rs"]
+mod ds4_output;
 
 // ---- Input flow diagnostics (simulated) -------------------------------------
 

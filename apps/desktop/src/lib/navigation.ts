@@ -100,7 +100,7 @@ export const SEARCH_ITEMS: PaletteItem[] = [
   { label: "Gyro / motion aiming", hint: "Motion", page: "motion", keywords: "gyroscope motion aim tilt smoothing calibrate" },
   { label: "Touchpad zones & swipes", hint: "Touchpad", page: "touchpad", keywords: "touch swipe gesture zone click" },
   { label: "Lightbar & vibration", hint: "Lighting & Haptics", page: "lighting", keywords: "light colour color rgb led rumble vibration haptics player" },
-  { label: "Virtual controller", hint: "Xbox 360 output and drivers", page: "virtual-controller", keywords: "xbox 360 dualshock ds4 output driver vigem vigembus hidhide double input" },
+  { label: "Virtual controller", hint: "Xbox 360 / DualShock 4 output and drivers", page: "virtual-controller", keywords: "xbox 360 dualshock ds4 output driver vigem vigembus hidhide double input" },
   { label: "Profiles", hint: "Switch, create, games", page: "profiles", keywords: "profile game automatic switch template" },
   { label: "Backup & restore", hint: "Profiles", page: "profiles", keywords: "backup restore export import transfer file" },
   { label: "Live input", hint: "Live Viewer", page: "live-viewer", tab: "live", keywords: "visualization test buttons picture 3d model" },

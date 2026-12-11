@@ -1,19 +1,57 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hidHideLine, nextOption, outputOptions, technicalFacts, vigemLine } from "./virtualControllerView.ts";
+import { hidHideLine, nextOption, outputOptions, supportedOutputs, technicalFacts, vigemLine, windowsCheck } from "./virtualControllerView.ts";
 import type { DeviceSnapshot, EngineStatus } from "../types/engine";
 
-const on = { requested: "xbox360" as const, active: "xbox360" as const, consent: true, ready: true };
+// Most cases below use an engine that can create Xbox 360 only (the ViGEmBus
+// backend before DualShock 4 output); `both` is the current one.
+const XBOX_ONLY = ["xbox360" as const];
+const BOTH = ["xbox360" as const, "dualShock4" as const];
+const on = { requested: "xbox360" as const, active: "xbox360" as const, consent: true, ready: true, supported: XBOX_ONLY };
 const byKind = (o: ReturnType<typeof outputOptions>) => Object.fromEntries(o.map((x) => [x.kind, x]));
 
-test("the running Xbox 360 output is active; Off is available; DualShock 4 is never offered", () => {
+test("the running Xbox 360 output is active; Off is available; DualShock 4 is offered only if the engine can create it", () => {
   const o = byKind(outputOptions(on));
   assert.equal(o.xbox360!.state, "active");
   assert.equal(o.xbox360!.checked, true);
   assert.equal(o.disabled!.state, "available");
   assert.equal(o.dualShock4!.state, "unavailable");
   assert.equal(o.dualShock4!.available, false);
-  assert.match(o.dualShock4!.reason!, /only an Xbox 360/);
+  assert.match(o.dualShock4!.reason!, /can't create a DualShock 4 controller/);
+  const both = byKind(outputOptions({ ...on, supported: BOTH }));
+  assert.equal(both.dualShock4!.available, true);
+  assert.equal(both.dualShock4!.state, "available");
+  assert.equal(both.dualShock4!.reason, null);
+});
+
+test("a running DualShock 4 is active, and Xbox 360 stays available", () => {
+  const o = byKind(outputOptions({ ...on, supported: BOTH, requested: "dualShock4", active: "dualShock4" }));
+  assert.equal(o.dualShock4!.state, "active");
+  assert.equal(o.dualShock4!.checked, true);
+  assert.equal(o.xbox360!.state, "available");
+  // Chosen but not created (driver missing, or refused for this controller).
+  assert.equal(byKind(outputOptions({ ...on, supported: BOTH, requested: "dualShock4", active: null })).dualShock4!.state, "selected");
+  // DualShock 4 also needs the experimental switch.
+  const off = byKind(outputOptions({ ...on, supported: BOTH, active: null, consent: false }));
+  assert.match(off.dualShock4!.reason!, /Turn on the experimental/);
+});
+
+test("what the engine can create comes from its status; older builds mean Xbox 360 only", () => {
+  assert.equal(supportedOutputs(null), null);
+  assert.deepEqual(supportedOutputs({ supportedOutputs: BOTH }), BOTH);
+  assert.deepEqual(supportedOutputs({ supportedOutputs: [] }), []);
+  assert.deepEqual(supportedOutputs({}), ["xbox360"]);
+  // A build with no backend at all offers neither.
+  const none = byKind(outputOptions({ ...on, active: null, supported: [] }));
+  assert.equal(none.xbox360!.available, false);
+  assert.match(none.xbox360!.reason!, /can't create an Xbox 360 controller/);
+  assert.equal(none.disabled!.available, true);
+});
+
+test("the Windows check names the active virtual controller; Output Check is for Xbox only", () => {
+  assert.deepEqual(windowsCheck("xbox360"), { listedAs: "Controller (XBOX 360 For Windows)", outputCheck: true });
+  assert.deepEqual(windowsCheck("dualShock4"), { listedAs: "Wireless Controller", outputCheck: false });
+  assert.equal(windowsCheck(null), null);
 });
 
 test("chosen but not running is 'selected', not 'active'", () => {
@@ -32,26 +70,30 @@ test("with the experimental switch off, Xbox 360 can't be chosen and says why", 
 });
 
 test("without the engine nothing can be chosen", () => {
-  const o = outputOptions({ requested: "disabled", active: null, consent: true, ready: false });
+  const o = outputOptions({ requested: "disabled", active: null, consent: true, ready: false, supported: BOTH });
   assert.ok(o.every((x) => !x.available));
   assert.equal(byKind(o).disabled!.state, "selected");
 });
 
 test("Off is 'selected' when chosen, and never 'active'", () => {
-  const o = byKind(outputOptions({ requested: "disabled", active: null, consent: true, ready: true }));
+  const o = byKind(outputOptions({ requested: "disabled", active: null, consent: true, ready: true, supported: XBOX_ONLY }));
   assert.equal(o.disabled!.state, "selected");
   assert.equal(o.xbox360!.state, "available");
 });
 
 test("arrow keys skip unavailable options and wrap", () => {
-  const o = outputOptions({ requested: "disabled", active: null, consent: true, ready: true });
+  const o = outputOptions({ requested: "disabled", active: null, consent: true, ready: true, supported: XBOX_ONLY });
   assert.equal(nextOption(o, "disabled", 1), "xbox360");
   assert.equal(nextOption(o, "xbox360", 1), "disabled");
   assert.equal(nextOption(o, "disabled", -1), "xbox360");
-  const off = outputOptions({ requested: "xbox360", active: null, consent: false, ready: true });
+  const off = outputOptions({ requested: "xbox360", active: null, consent: false, ready: true, supported: XBOX_ONLY });
   // Xbox 360 is checked but unavailable: focus can leave it for Off, but never moves back onto it.
   assert.equal(nextOption(off, "xbox360", 1), "disabled");
   assert.equal(nextOption(off, "disabled", 1), "disabled");
+  // With both types available, the arrows go through all three.
+  const both = outputOptions({ requested: "disabled", active: null, consent: true, ready: true, supported: BOTH });
+  assert.equal(nextOption(both, "xbox360", 1), "dualShock4");
+  assert.equal(nextOption(both, "dualShock4", 1), "disabled");
 });
 
 const status = (p: Partial<EngineStatus> = {}): EngineStatus => ({
@@ -130,4 +172,20 @@ test("an active output reports its slot and real counts", () => {
   assert.equal(v("Frames sent"), "12,345");
   assert.equal(v("Driver call time"), "40 µs / 1.2 ms");
   assert.equal(v("Slow driver calls"), "2 / 0");
+});
+
+test("a virtual DualShock 4 has no XInput slot and names its USB ID", () => {
+  const d = device({
+    output: { requested: "dualShock4", active: "dualShock4", backend: "v", backendStatus: { state: "ready", version: null }, lastError: null, playerIndex: null, retrying: false },
+  });
+  const facts = technicalFacts(d, status());
+  const v = (label: string) => facts.find((f) => f.label.startsWith(label))!.value;
+  assert.match(v("Player slot"), /isn't an XInput controller/);
+  assert.equal(v("Virtual device"), "Wireless Controller, 054C:05C4");
+  const xbox = technicalFacts(device({
+    output: { requested: "xbox360", active: "xbox360", backend: "v", backendStatus: { state: "ready", version: null }, lastError: null, playerIndex: 0, retrying: false },
+  }), status());
+  assert.equal(xbox.find((f) => f.label.startsWith("Virtual device"))!.value, "Controller (XBOX 360 For Windows), 045E:028E");
+  // No virtual controller: no device line at all.
+  assert.equal(technicalFacts(device(), status()).some((f) => f.label.startsWith("Virtual device")), false);
 });

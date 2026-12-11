@@ -32,6 +32,7 @@ use nexus_telemetry::{
     StageWindow, Telemetry,
 };
 use nexus_virtual_controller::drivers::{probe_drivers, DriverStatus};
+use nexus_virtual_controller::translate::OutputReport;
 use nexus_virtual_controller::{
     BackendStatus, OutputEvent, OutputStatus, VirtualControllerBackend, VirtualOutputManager,
 };
@@ -136,6 +137,9 @@ pub struct EngineStatus {
     pub requested_output: VirtualOutputKind,
     pub output_backend: String,
     pub output_backend_status: BackendStatus,
+    /// The virtual controller types this build's backend can create once its
+    /// driver is ready (empty without a backend). Fixed while NEXUS runs.
+    pub supported_outputs: Vec<VirtualOutputKind>,
     pub devices: Vec<DeviceSnapshot>,
     pub macros: MacroRuntimeStatus,
     /// Whether ViGEmBus / HidHide are installed (read-only check).
@@ -356,6 +360,7 @@ struct Shared {
     hotplug_active: std::sync::atomic::AtomicBool,
     output_backend: String,
     output_backend_status: Mutex<BackendStatus>,
+    supported_outputs: Vec<VirtualOutputKind>,
     output_factory: OutputBackendFactory,
 }
 
@@ -453,6 +458,7 @@ impl Engine {
             hotplug_active: std::sync::atomic::AtomicBool::new(false),
             output_backend: probe.name().to_owned(),
             output_backend_status: Mutex::new(probe.status()),
+            supported_outputs: nexus_virtual_controller::supported_kinds(probe.as_ref()),
             output_factory: output_factory.clone(),
         });
         drop(probe);
@@ -556,6 +562,7 @@ impl Engine {
             requested_output,
             output_backend: self.shared.output_backend.clone(),
             output_backend_status,
+            supported_outputs: self.shared.supported_outputs.clone(),
             devices,
             macros,
             drivers,
@@ -813,6 +820,12 @@ impl Engine {
             "output",
             format!("Virtual output set to {}", kind.as_str()),
         );
+    }
+
+    /// Whether this build can create `kind` (once its driver is ready).
+    /// `Disabled` is always possible.
+    pub fn supports_output(&self, kind: VirtualOutputKind) -> bool {
+        kind == VirtualOutputKind::Disabled || self.shared.supported_outputs.contains(&kind)
     }
 
     /// HID collections seen in the most recent scan (vendor-filtered).
@@ -1143,7 +1156,56 @@ struct EngineSessionHandler {
     /// The report being handled was already queued when read.
     read_was_queued: bool,
     /// The last frame sent to the virtual controller, as the game sees it.
-    last_sent: Option<nexus_virtual_controller::translate::XusbReport>,
+    last_sent: Option<OutputReport>,
+    /// Why a virtual DualShock 4 must not be made for this controller, if so.
+    ds4_refusal: Option<String>,
+}
+
+/// ViGEmBus creates its virtual DualShock 4 with Sony's IDs 054C:05C4, the
+/// same as a first-revision DualShock 4.
+const VIRTUAL_DS4_IDS: (u16, u16) = (
+    nexus_dualsense::VENDOR_ID_SONY,
+    nexus_dualshock4::PRODUCT_ID_DUALSHOCK4_V1,
+);
+
+/// Why a virtual DualShock 4 must not be created for `device`, if so.
+///
+/// NEXUS ignores a virtual DualShock 4 when Windows shows it on a software
+/// bus (`classify_origin`), so it never reads its own output. If the origin
+/// of a 054C:05C4 controller could not be read, it might be NEXUS's own
+/// virtual controller: giving it a virtual DualShock 4 of its own would feed
+/// NEXUS its own output and add a new controller each time, in a loop.
+fn ds4_output_refusal(device: &ConnectedDevice) -> Option<String> {
+    ((device.vendor_id, device.product_id) == VIRTUAL_DS4_IDS
+        && device.origin != DeviceOrigin::Physical)
+        .then(|| {
+            "NEXUS couldn't confirm this DualShock 4 is a physical controller (it has the same IDs as a \
+             virtual one), so it won't create a virtual DualShock 4 for it. Use Xbox 360 output for this controller."
+                .to_owned()
+        })
+}
+
+/// Applies the requested output mode to one controller, unless it is refused.
+fn request_output(
+    shared: &Shared,
+    output: &mut VirtualOutputManager,
+    ds4_refusal: Option<&str>,
+    requested: VirtualOutputKind,
+) {
+    let result = match ds4_refusal {
+        Some(reason) if requested == VirtualOutputKind::DualShock4 => {
+            output.refuse(requested, reason.to_owned());
+            Err(reason.to_owned())
+        }
+        _ => output.set_mode(requested).map_err(|e| e.to_string()),
+    };
+    if let Err(e) = result {
+        shared.log(
+            LogLevel::Warn,
+            "output",
+            format!("Virtual output not started: {e}"),
+        );
+    }
 }
 
 /// Physical controller feedback for one session: sends a report only when
@@ -1253,13 +1315,18 @@ fn new_session_handler(
     let mut output = VirtualOutputManager::new(output_factory());
     let requested = *lock(&shared.requested_output);
     let generation = shared.output_generation.load(Ordering::Acquire);
-    if let Err(e) = output.set_mode(requested) {
+    let ds4_refusal = ds4_output_refusal(device);
+    if ds4_refusal.is_some() {
         shared.log(
             LogLevel::Warn,
-            "output",
-            format!("Virtual output not started: {e}"),
+            "device",
+            "A DualShock 4 (054C:05C4) connected, but Windows didn't say where it comes from. \
+             If DualShock 4 output is on, it may be NEXUS's own virtual controller: NEXUS won't \
+             create a virtual DualShock 4 for it. Settings › HID Devices shows how it was classified."
+                .to_owned(),
         );
     }
+    request_output(shared, &mut output, ds4_refusal.as_deref(), requested);
     // Register the snapshot before the reader thread starts, so the UI shows
     // the controller as connected (awaiting input) immediately.
     lock(&shared.devices).insert(
@@ -1304,6 +1371,7 @@ fn new_session_handler(
         flow: FlowStats::default(),
         read_was_queued: false,
         last_sent: None,
+        ds4_refusal,
         pipeline: build_pipeline(&lock(&shared.processing)),
         processing_generation: shared.processing_generation.load(Ordering::Acquire),
         latency: LatencyWindow::default(),
@@ -1351,15 +1419,24 @@ impl EngineSessionHandler {
         // Four clock reads per report split the time by stage; macros reuse
         // one of them as their "now".
         let t0 = Instant::now();
+        // Triggers that macros hide are hidden from remapping too.
+        self.pipeline
+            .set_hidden_inputs(self.macros.hidden_triggers());
         let mut out = self.pipeline.run(physical);
         let t1 = Instant::now();
         self.macros.process(physical, &mut out, t1);
         let t2 = Instant::now();
         self.output.submit(&out);
         let t3 = Instant::now();
-        let sent = nexus_virtual_controller::translate::to_xusb(&out);
-        self.flow.output(t3, self.last_sent == Some(sent));
-        self.last_sent = Some(sent);
+        // Compared in the format the game receives (Xbox 360 while off).
+        let kind = self
+            .output
+            .active_kind()
+            .unwrap_or(VirtualOutputKind::Xbox360);
+        let sent = OutputReport::build(kind, &out);
+        self.flow
+            .output(t3, self.last_sent.is_some() && self.last_sent == sent);
+        self.last_sent = sent;
         self.stages.mapping.record(t1 - t0);
         self.stages.macros.record(t2 - t1);
         self.stages.output.record(t3 - t2);
@@ -1541,13 +1618,12 @@ impl EngineSessionHandler {
         }
         self.output_generation = generation;
         let requested = *lock(&self.shared.requested_output);
-        if let Err(e) = self.output.set_mode(requested) {
-            self.shared.log(
-                LogLevel::Warn,
-                "output",
-                format!("Virtual output not started: {e}"),
-            );
-        }
+        request_output(
+            &self.shared,
+            &mut self.output,
+            self.ds4_refusal.as_deref(),
+            requested,
+        );
         let status = self.output.status();
         self.shared.update_device(&self.id, |s| s.output = status);
     }
@@ -1652,6 +1728,10 @@ impl SessionHandler for EngineSessionHandler {
         });
     }
 
+    fn next_wake(&self) -> Option<Instant> {
+        self.macros.next_change()
+    }
+
     fn on_idle(&mut self) {
         self.sync_output_mode();
         // Also picks up macro changes, so a new macro is ready before its trigger.
@@ -1679,7 +1759,8 @@ impl SessionHandler for EngineSessionHandler {
                     s.macro_runs = runs;
                 });
             }
-            if !self.macros.playing().is_empty() {
+            // Playing, or arming (hold to activate): advance on time.
+            if self.macros.needs_ticks() {
                 let (out, playing) = self.run_pipeline(&physical, None);
                 self.shared.update_device(&self.id, |s| {
                     s.processed = Some(out);

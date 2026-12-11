@@ -2,7 +2,7 @@
 
 NEXUS supports the DualSense over **USB only**. Rows marked *Out of scope* concern Bluetooth and are no longer tested.
 
-NEXUS is developed in a Linux container without access to Windows or a controller. Only the owner can fill in these results. Known so far (owner reports): USB input works, with 73,835 reports, 0 parse errors and about 250 Hz. Rows marked **Pass (owner, date)** were reported by the owner. Every other row is unverified until recorded here. Simulation and CI-machine results are never entered in this checklist.
+NEXUS is developed in a Linux container without access to Windows or a controller. Only the owner can fill in these results. Known so far (owner reports): USB input works, with 73,835 reports, 0 parse errors and about 250 Hz. Rows marked **Pass (owner, date)** were reported by the owner. Every other row is unverified until recorded here. Simulation, cross-build and CI-machine results are never entered as Windows or hardware results: they appear only in **AUTOMATED** or **BLOCKED** rows, marked "(Linux)" or "(cross-build)". Background for DS4 output: [`docs/virtual-output.md`](../docs/virtual-output.md#dualshock-4-output); Phase 5 details: [`docs/phase-5-engineering.md`](../docs/phase-5-engineering.md).
 
 **Current pass:** follow [`m4.5-test-plan.md`](m4.5-test-plan.md) for the testing order, exact steps and PASS/FAIL criteria. Record results in the *Result* column below (Pass or Fail, date, build).
 
@@ -14,6 +14,9 @@ NEXUS is developed in a Linux container without access to Windows or a controlle
 | Re-check on build B `9d00fa2` | V6, V7 |
 | Outstanding (M4.5 pass, build B) | 22, 24–27, 35, 36, 53–62, V1–V2 (optional), V5, V8–V13, V15–V21, D1–D10, T1–T10 |
 | Outstanding (latency A/B) | L1–L6, on build A `b862b6a` and build B `9d00fa2` |
+| Outstanding (DualShock 4 output) | WD1–WD2, W1–W10 |
+| Outstanding (Phase 4) | M1–M4, P1–P3, A1 |
+| Outstanding (Phase 5–6) | WINDOWS: X6, X12, X17; HARDWARE: X10, X11, X13–X16, X18; blocked in the container: X5, X7 — see [Phase 5: classified checklist](#phase-5-classified-checklist-windows-integration-and-hardware-validation) |
 | Outstanding (later) | 1–5, 10–21 (1–5 and 21 are covered by 53–55, 58 and 61 when those are run), 28–34, 38–52 |
 | Out of scope (Bluetooth) | 6–9, 23, 37 |
 
@@ -178,6 +181,88 @@ Re-test V6–V12 on each new build that changes macro or output code. M4.5 chang
 | V25 | Record: hold L2, tap Cross twice, release L2 | Review shows *Press & keep held* L2, two Cross presses, *Release* L2; playback matches | |
 | V26 | Play Once, **Play 3 times per press**, pause between repeats 100 ms | One press of the trigger plays the sequence three times; Test panel shows *pass 1/2/3 of 3* | |
 | V27 | Macro Studio › **Show in Mapping**, then **Edit in Macro Studio**; then in Mapping **Remove from L1** | Mapping opens with L1 selected on its Macro tab; the editor reopens the same macro; after removing, the macro is still in Macro Studio with *No button* | |
+
+## Phase 5: classified checklist (Windows integration and hardware validation)
+
+Every row below has one **classification**:
+
+| Class | Meaning | Who runs it |
+|---|---|---|
+| **AUTOMATED** | Runs anywhere with `cargo test` / `npm test` or the headless browser suites. No Windows, no controller. | Development container or CI |
+| **WINDOWS** | Needs a real Windows 11 PC (and ViGEmBus where stated), but no controller. | Owner, or GitHub's Windows machine for the CI workflows |
+| **HARDWARE** | Needs Windows 11, ViGEmBus and a physical controller on USB. | Owner only |
+| **BLOCKED** | Tried in the development container and could not be run there; the reason is in *Notes*. The row stays open until it is run where it can be. | — |
+
+Rules for *Actual* and *Status*: a Linux simulation or a cross-compiled build is never written as a Windows or hardware pass. *Status* is one of **Pass**, **Fail**, **Not run**, **Blocked**. Results from the development container carry "(Linux)" or "(cross-build)".
+
+### Phase 5 rows
+
+| ID | Class | Description | Required hardware/software | Procedure | Expected | Actual | Status | Notes |
+|---|---|---|---|---|---|---|---|---|
+| X1 | AUTOMATED | Rust test suite | Rust toolchain (any OS) | `cargo test --workspace` | All tests pass | 569 passed, 0 failed, 2 ignored (Windows-only); `cargo fmt --check` and clippy `-D warnings` clean (Linux, 2026-11-28) | Pass | Includes the new error-wording and `ControllerSwitch` tests |
+| X2 | AUTOMATED | Frontend checks | Node 20 | `npm run typecheck`, `npm test`, `npm run build` in `apps/desktop` | No type errors; all tests pass; build succeeds | Typecheck clean; 230 tests pass; build succeeds (Linux, 2026-11-28) | Pass | |
+| X3 | AUTOMATED | Browser suites (mocked engine) | Headless Chromium | Scratch harness against `vite preview` | All checks pass | All 18 suites pass, including Virtual Controller 87 checks, Performance 50, Live Viewer 50, Phase 4 profiles 9 and appearance 9 (Linux, 2026-11-28) | Pass | Headless Chromium on Linux, **not** the WebView2 window (see A1) |
+| X4 | AUTOMATED | Windows cross-compile of every crate and test binary | MinGW-w64, Rust target `x86_64-pc-windows-gnu` | `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu` (debug and `--release`) | Compiles; no warnings except known ones | Compiles and links every crate and test executable (including `ds4_hid_loopback`). Debug: 5 dead-code warnings in `startup.rs` (the reconcile code is used only in release builds on Windows); release: clean (cross-build, 2026-11-28) | Pass | Proves the Windows-only code (`windows.rs` timer wait, `drivers.rs`, `vigem.rs`) type-checks and links against the Windows API; says nothing about how it behaves |
+| X5 | BLOCKED | Link the desktop app with MinGW | MinGW-w64 | `cargo build -p nexus-desktop --target x86_64-pc-windows-gnu` | Links | `ld: error: export ordinal too large` (the Tauri library has more than 65,535 exports, a GNU toolchain limit) | Blocked | Not a code fault; the MSVC linker has no such limit. Covered by X6 |
+| X6 | WINDOWS | Build the installer from this tree with MSVC | Windows 11 or GitHub's Windows machine, Visual Studio Build Tools, Node 20 | `npm run tauri build` (or the *Windows build* workflow on the pushed branch) | NSIS and MSI installers built; app starts | | Not run | The last MSVC build is `bcd1645` (CI). Phase 3–5 changes are uncommitted, so no CI build includes them. The container could not do it: the MSVC CRT/SDK needs Microsoft's licence accepted, which is the owner's decision |
+| X7 | BLOCKED | Run the Windows test executables under Wine | Wine 9.0 (container) | `wine target/x86_64-pc-windows-gnu/debug/deps/<test>.exe` | Tests run | Wine aborts at start-up (`free(): invalid pointer`), even for `wine cmd /c echo` | Blocked | Wine would not have had ViGEmBus or USB access anyway. WD1 and M1 are the real checks |
+| X8 | AUTOMATED | Macro timing benchmark (simulated HID at 250 Hz) | Rust, Linux | `cargo test --release -p nexus-engine --test macro_timing -- --ignored --nocapture --test-threads=1` | Median lateness well under 1 ms; Stop All within one report interval; release on unplug immediate | Medians 0.03–0.10 ms; Stop All ≤ 3.9 ms (one report interval); unplug release 0.05 ms; CPU 2.2 %, RSS 3.6 MB. Rare maxima of 1–9 ms appear in a different scenario on each run (three runs: largest 9.0, 1.6, 0.7 ms) (Linux, 2026-11-28) | Pass | The tail is random across runs on an idle 4-core container, so it is attributed to container scheduling, not NEXUS; recorded, not hidden. M2 is the Windows equivalent |
+| X9 | AUTOMATED | Messages shown to users are sentences, not Rust error names | Rust, Node | Tests `errors_shown_to_users_are_plain_sentences`, `store_errors_shown_to_users_are_sentences`, `controllerModel.test.ts` (device events) | No `Error`, `Io(`, `Rusqlite`, `{:?}` text in user messages | Pass (Linux, 2026-11-28) | Pass | The original text stays available as a tooltip on Dashboard and Live Viewer event entries |
+| X10 | HARDWARE | Unplug wording | DualSense, USB | With NEXUS open, pull the USB cable; look at Dashboard › recent events; hover the entry | Entry reads *Controller lost: it was unplugged or lost power*; the tooltip shows the engine's original text | | Not run | |
+| X11 | HARDWARE | Controller held by another program | DualSense, a program that opens it exclusively (e.g. DS4Windows with *Hide DS4 controller*) | Start that program first, then NEXUS | Entry reads *Could not open the controller: another program is using it exclusively…*; after closing the other program and re-plugging, NEXUS connects | | Not run | If Windows reports a different error, record its tooltip text |
+| X12 | WINDOWS | ViGEmBus missing | Windows 11 **without** ViGEmBus | Open Virtual Controller | A plain explanation with the install link; no Rust error text; the switch stays off | | Not run | Do not uninstall ViGEmBus only for this row; run it on a PC that never had it, or skip |
+| X13 | HARDWARE | Turning automatic switching off and on re-checks the connected controllers | DualShock 4 on USB, a profile chosen for "A DualShock 4" | With the DS4 connected and a different profile active: automatic switching off, wait 2 s, on | Within about a second of turning it on, the DS4's profile applies | | Not run | Phase 5 fix: before it, the remembered controller set survived the off period, so nothing happened |
+| X14 | HARDWARE | A hand-picked profile is not overridden while the controllers are unchanged | DualShock 4, automatic switching on | After P1 switched to profile B, pick profile A by hand; wait 10 s | Profile A stays | | Not run | `ControllerSwitch` acts only when the set of connected controllers changes |
+| X15 | HARDWARE | Sleep and resume | DualSense, ViGEmBus, output on | Hold nothing; Start › Power › Sleep; wake the PC | One controller and one virtual controller afterwards; nothing pressed; macros still start | | Not run | Not covered by any automated test (Windows power events are not simulated) |
+| X17 | WINDOWS | Phase 3–6 work on the Windows PC | Git for Windows, `nexus-phase3-6.patch` | [`tests/windows-validation.md`](windows-validation.md) §1: clone with LF line endings, `git checkout bcd1645`, `git apply --check`, `git apply` | Applies with no errors; `git status` lists the 71 Phase 3–6 files | | Not run | The work is uncommitted and exists only in the development container; the patch was checked to reproduce it byte for byte on a fresh clone at `bcd1645` (Linux, 2026-11-28) |
+| X18 | HARDWARE | A controller that goes silent while a macro plays | DualSense, ViGEmBus, Xbox output, a Repeat While Held macro | Hold the macro's trigger, then put the PC to sleep (Start › Power › Sleep) **while still holding it**; wake the PC and let go | After waking: the macro stops as soon as the trigger reads as up, or the controller reconnects; nothing stays pressed in `joy.cpl` | | Not run | By design NEXUS keeps the last frame and keeps macro timing running while no reports arrive (`the_last_frame_is_kept_alive_while_no_reports_arrive`). A controller that stayed connected but silent would keep a held macro going until Stop All. If this row fails, the fix is a silence timeout for USB controllers (they report every 4 ms) |
+| X16 | HARDWARE | Virtual controller failure and retry | DualSense, ViGEmBus, output on | Optional, only if comfortable: in an administrator prompt `sc stop ViGEmBus`, wait 5 s, `sc start ViGEmBus` | Page shows *The virtual controller stopped working: … NEXUS will try again.*; output returns after the driver starts; nothing stays pressed | | Not run | NEXUS itself never stops, starts or installs drivers. Skip if the service cannot be stopped while in use |
+
+### Carried forward from Phases 3 and 4
+
+| ID | Class | Description | Required hardware/software | Procedure | Expected | Actual | Status | Notes |
+|---|---|---|---|---|---|---|---|---|
+| A-1 | AUTOMATED | DS4 report vectors and lifecycle | Rust | `cargo test --workspace` | DS4 report vectors (every button, hat value, raw stick/trigger byte, 10 000 random states), origin regression vectors, engine feedback-loop and lifecycle tests pass | Pass (Linux, 2026-11-28; re-run in Phase 5 as X1) | Pass | |
+| WD1 | WINDOWS | DS4 HID loopback | Windows 11, ViGEmBus 1.22 | `cargo test -p nexus-virtual-controller --test ds4_hid_loopback -- --ignored --nocapture --test-threads=1` | Exactly one 054C:05C4 device appears; NEXUS classifies it as virtual from the real PnP tree; every button, D-pad direction, both sticks and both triggers read back; it disappears when removed | | Not run | Cross-compiles for Windows (X4); could not be executed here (X7). Also runs in the manual *XInput loopback check* workflow |
+| WD2 | WINDOWS | DS4 visible to Windows | Windows 11, ViGEmBus | Device Manager › Human Interface Devices / `joy.cpl` while WD1 runs (or with output on) | A *Wireless Controller* appears while the virtual DS4 exists and goes when it is removed | | Not run | |
+| W1 | HARDWARE | Turn on DS4 output | DualSense or DS4, ViGEmBus | Virtual Controller: switch on, choose **DualShock 4** | Option shows **Active**; *Games see* tile: DualShock 4; Technical details: *Wireless Controller, 054C:05C4*, no XInput slot | | Not run | |
+| W2 | HARDWARE | Every control through DS4 output | as W1 | `joy.cpl` › Wireless Controller › Properties: press every button, each D-pad direction **and the four diagonals**, move both sticks to every edge, pull both triggers slowly | Each control lights; Cross = button 2 (DirectInput DS4 order Square 1, Cross 2, Circle 3, Triangle 4); sticks reach the edges and rest centred; triggers move smoothly | | Not run | |
+| W3 | HARDWARE | Release to neutral | as W1 | Release everything | Sticks centred, triggers at rest, no button lit | | Not run | |
+| W4 | HARDWARE | NEXUS ignores its own output | as W1 | NEXUS's controller list (Dashboard, sidebar) and Settings › HID Devices | Still **one** controller; the 054C:05C4 virtual device is listed as *virtual* | | Not run | |
+| W5 | HARDWARE | Switching output type | as W1 | Switch Xbox 360 → DualShock 4 → Xbox 360 → Off while holding a macro trigger | `joy.cpl` shows at most one virtual controller at a time; nothing stays pressed after each switch | | Not run | |
+| W6 | HARDWARE | Repeat While Held via DS4 | as W1, a Repeat While Held macro | Hold the trigger; release; tap it 20 times quickly | Repeats while held, stops on release, nothing stays lit | | Not run | |
+| W7 | HARDWARE | Unplug and quit with output on | as W1 | Hold a macro trigger, unplug USB; re-plug; then close NEXUS with output on | The Wireless Controller disappears each time; nothing stays pressed; on re-plug one virtual controller returns | | Not run | |
+| W8 | HARDWARE | HidHide with DS4 output | as W1, HidHide | Hide the DualSense, leave NEXUS's *Wireless Controller* unticked ([`docs/hidhide-setup.md`](../docs/hidhide-setup.md)) | Games/`joy.cpl` see only NEXUS's Wireless Controller; NEXUS keeps reading the DualSense | | Not run | Optional |
+| W9 | HARDWARE | How Steam/games see it | as W1, Steam or a game with PlayStation support | Steam Big Picture › Controller | Record what it shows (PlayStation icons?) and whether input doubles without HidHide | | Not run | Observation, no pass/fail |
+| W10 | HARDWARE | Physical DS4 with DS4 output | **Physical DualShock 4**, ViGEmBus | DS4 output on; unplug and re-plug it twice | NEXUS reads the physical one, never its own virtual pad; one virtual controller per connection | | Not run | If the page says it couldn't confirm the controller is physical, record that and the HID Devices classification |
+| M1 | WINDOWS | Read-wait precision | Windows 11 | `cargo test -p nexus-device-manager --lib short_read_wait_precision -- --ignored --nocapture` | High-resolution timer well under 1 ms late for a 2 ms wait; the plain wait several ms | | Not run | Cross-compiles (X4). Waits of 20 ms or more deliberately use the plain wait (up to ~15.6 ms late); harmless while the controller sends a report every 4 ms |
+| M2 | WINDOWS | Macro timing through Windows' own HID stack | Windows 11, ViGEmBus 1.22 (no controller) | `cargo test --release -p nexus-engine --test macro_timing macro_timing_windows -- --ignored --nocapture --test-threads=1` | Every scenario prints median/p95/p99/max and *missed(>4ms)*. Expected: step presses and releases with *missed(>4ms)* 0 and medians under 1 ms; Stop All, profile switch and output off within one report (≤ 4 ms); nothing left held | | Not run | Phase 6: a ViGEmBus virtual DualShock 4 sends a report every 4 ms and NEXUS's **real** Windows reader (overlapped HID reads, high-resolution wait) reads it; output is timestamped where NEXUS submits it. Without a filter the simulated benchmark runs too; on Windows its stand-in device waits with ordinary timers, so **only the `macro_timing_windows_hid` lines count as Windows results**. Compare with the simulation table in [`docs/phase-6-engineering.md`](../docs/phase-6-engineering.md) |
+| M3 | HARDWARE | Macro rhythm at the output | DualSense, ViGEmBus, a gamepad tester that timestamps presses (or Live Viewer › Output Check for Xbox output) | Macro: Repeat While Held, Cross 20 ms / wait 20 ms; hold the trigger | Presses every ≈ 40 ms, no merged presses, nothing left held on release | | Not run | |
+| M4 | HARDWARE | CPU while a macro plays | DualSense, Task Manager | Task Manager while a macro plays for a minute | NEXUS's CPU use about the same as without a macro | | Not run | |
+| P1 | HARDWARE | Profile per controller type | DualShock 4 on USB, two profiles | Profiles: choose profile B for "A DualShock 4"; automatic switching on; connect only the DS4 | NEXUS switches to B within about a second | | Not run | |
+| P2 | HARDWARE | Game profile wins | as P1, a game linked to profile C | With the game focused, connect the DS4 | Profile C stays; B applies only when the controllers change again after the game | | Not run | |
+| P3 | HARDWARE | Mixed controllers | DualSense and DualShock 4 | Connect both | No switch (mixed types) | | Not run | |
+| A1 | WINDOWS | Appearance in the app window | Windows 11 (WebView2) | Settings › General › Controller appearance: Midnight Black, White, Custom (body and lettering colours); Restore default; restart NEXUS | The 3D DualSense follows each choice on every page at once; the choice survives a restart; the DualShock 4 model keeps its own colours | | Not run | The browser suite checks the same in headless Chromium (X3); WebGL in WebView2 has not been seen. The DS4 part needs a DS4 connected (HARDWARE) |
+
+### Index: classification of the older sections
+
+The rows further down keep their original format. Their classification:
+
+| Section | Rows | Class |
+|---|---|---|
+| Discovery and connection, Input parsing, Shutdown | 1–21 | HARDWARE (6–9 out of scope: Bluetooth) |
+| Macro Studio, Controller settings and profiles, Milestone 3 | 22–52 | HARDWARE (23, 37 out of scope) |
+| Milestone 4 USB reliability | 53–62 | HARDWARE |
+| MZ Titan back paddles | T1–T10 | HARDWARE (needs the MZ Titan) |
+| Virtual Xbox 360 output | V1–V27 | HARDWARE (V3, V4, V6, V7, V14 passed, owner) |
+| Duplicate input / HidHide | D1–D10 | HARDWARE |
+| Latency before and after | L1–L6 | HARDWARE |
+| Core functionality, stick mapping, driver stalls | CF1–CF7, SM1–SM8, DS1 | HARDWARE |
+| Windows integration (tray, startup, single copy, uninstall) | WI1–WI11 | WINDOWS for WI4, WI6–WI11; HARDWARE for WI1–WI3 and WI5 (they check the controller or virtual pad) |
+| Release preparation | RP1–RP5 | HARDWARE for RP1–RP3; WINDOWS for RP4 (needs the updater switched on) and RP5 |
+| Everyday use, Game performance, Input feel | EU1–EU6, WZ1–WZ3, IT1–IT4 | HARDWARE |
+| DualShock 4 input | D41–D48 | HARDWARE (physical DS4) |
+| Profile Manager | PM1–PM7 | HARDWARE |
 
 ## Duplicate input, with and without HidHide (optional)
 

@@ -26,8 +26,16 @@ const MAX_SKIP: usize = 512;
 pub trait SessionHandler: Send {
     /// One input report: the exact bytes read, and the parse result.
     fn on_report(&mut self, raw: &[u8], parsed: Result<ControllerState, ReportError>);
-    /// Called when a read times out with no data (roughly every read timeout).
+    /// Called when a read times out with no data (roughly every read timeout,
+    /// or at the time [`SessionHandler::next_wake`] asked for).
     fn on_idle(&mut self) {}
+    /// When the handler's output will next change without new input (e.g. a
+    /// macro's next step). The read waits no longer than that, so the change
+    /// is made on time instead of at the next report. `None`: only input or
+    /// the normal read timeout wakes the reader.
+    fn next_wake(&self) -> Option<Instant> {
+        None
+    }
     /// Called just before `on_report` with how long the read waited for that
     /// report. Under [`CAUGHT_UP_WAIT`] the report was already queued, so
     /// the reader was behind the controller. Diagnostics only.
@@ -112,7 +120,13 @@ pub(crate) fn run(mut ctx: SessionContext) {
         let read = match pending.take() {
             Some(n) => Ok(n),
             None => {
-                let r = ctx.connection.read_report(&mut buf, ctx.read_timeout);
+                // Wait for the next report, but no longer than the handler's
+                // next scheduled change (zero if it is already due).
+                let timeout = ctx.handler.next_wake().map_or(ctx.read_timeout, |at| {
+                    at.saturating_duration_since(read_began)
+                        .min(ctx.read_timeout)
+                });
+                let r = ctx.connection.read_report(&mut buf, timeout);
                 waited = read_began.elapsed();
                 if matches!(r, Ok(0)) || waited >= CAUGHT_UP_WAIT {
                     caught_up = Instant::now();

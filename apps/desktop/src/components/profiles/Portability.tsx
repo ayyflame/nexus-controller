@@ -47,8 +47,8 @@ export function AutoSwitchToggle() {
   useEffect(() => { engineApi.getAutoSwitch().then(setOn).catch(() => setOn(null)); }, []);
   if (on === null) return null;
   return (
-    <Switch checked={on} label={on ? "Switch profiles automatically for games" : "Automatic switching off"}
-      tip="When a game listed on a profile is in front, NEXUS switches to that profile and switches back when you leave the game"
+    <Switch checked={on} label={on ? "Switch profiles automatically" : "Automatic switching off"}
+      tip="For games: when a game listed on a profile is in front, NEXUS switches to that profile and back when you leave it. For controllers: when the controllers connected change, NEXUS switches to the profile chosen for their type"
       onChange={async (v) => { await engineApi.setAutoSwitch(v); setOn(v); }} />
   );
 }

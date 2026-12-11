@@ -4,7 +4,7 @@ use nexus_controller_core::ControllerState;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Where a sequence is at a given time since it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -62,6 +62,26 @@ pub fn sequence_state_at(steps: &[MacroStep], elapsed_ms: u64) -> (SequencePoint
         },
         0,
     )
+}
+
+/// The first time in one pass, after `elapsed_ms`, at which what the
+/// sequence presses can change: the end of a tap's press time or of any
+/// action's wait. `None` if no such time remains in the pass.
+pub fn next_boundary_after(steps: &[MacroStep], elapsed_ms: u64) -> Option<u64> {
+    let mut t = 0u64;
+    for s in steps {
+        if s.kind == StepKind::Tap {
+            t += s.hold_ms as u64;
+            if t > elapsed_ms {
+                return Some(t);
+            }
+        }
+        t += s.delay_after_ms as u64;
+        if t > elapsed_ms {
+            return Some(t);
+        }
+    }
+    None
 }
 
 /// The set of macros the engine runs, shared between the UI-facing engine
@@ -204,6 +224,11 @@ pub struct MacroRunner {
     /// [`MacroRunner::refresh`], never by [`MacroRunner::process`]: the owner
     /// decides when, e.g. together with the profile's other settings.
     manual_reload: bool,
+    /// Triggers of armed macros that hide their trigger (as a mask).
+    hidden_triggers: u32,
+    /// The `now` of the latest [`MacroRunner::process`]: what the output
+    /// currently reflects. Next changes are counted from here.
+    evaluated_at: Option<Instant>,
 }
 
 impl MacroRunner {
@@ -217,6 +242,8 @@ impl MacroRunner {
             playing_seen: Vec::new(),
             playing_dirty: false,
             manual_reload: false,
+            hidden_triggers: 0,
+            evaluated_at: None,
         }
     }
 
@@ -274,6 +301,7 @@ impl MacroRunner {
         output: &mut ControllerState,
         now: Instant,
     ) {
+        self.evaluated_at = Some(now);
         if !self.manual_reload {
             self.reload_if_changed(physical);
         }
@@ -415,6 +443,12 @@ impl MacroRunner {
         }
         self.playing_seen.iter_mut().for_each(|p| *p = 0);
         self.macros = self.library.get();
+        self.hidden_triggers = self
+            .macros
+            .iter()
+            .filter(|m| m.block_trigger && m.is_armed())
+            .filter_map(|m| m.trigger)
+            .fold(0, |mask, t| mask | t.bit());
         // Start from the current physical state so a trigger already held
         // during an edit or profile switch does not fire the macro by itself.
         self.slots = self
@@ -422,6 +456,69 @@ impl MacroRunner {
             .iter()
             .map(|m| Slot::fresh(m, physical))
             .collect();
+    }
+
+    /// Triggers that macros hide from games, as a button mask: the input
+    /// processing treats them as released, so a hidden trigger that is also
+    /// remapped doesn't reach games as its remap either. Nothing is hidden
+    /// while macros are suspended (recording). Allocation-free.
+    pub fn hidden_triggers(&self) -> u32 {
+        if self.library.is_suspended() {
+            0
+        } else {
+            self.hidden_triggers
+        }
+    }
+
+    /// When the macro output can next change with no new input: the next
+    /// step boundary of a playing macro (a press or release, or the start of
+    /// the next pass), or when a held trigger reaches its hold-to-activate
+    /// time. `None` when nothing is playing or arming. The controller's reader
+    /// wakes at this time instead of waiting for the next report, so steps
+    /// land on time rather than up to one report late. Allocation-free.
+    ///
+    /// Counted from the latest [`MacroRunner::process`], not from the time
+    /// of asking: a boundary that has passed since then is still due, and is
+    /// returned (in the past) so the caller acts on it at once.
+    pub fn next_change(&self) -> Option<Instant> {
+        if self.library.is_suspended() {
+            return None;
+        }
+        let now = self.evaluated_at?;
+        let mut next: Option<Instant> = None;
+        for (m, slot) in self.macros.iter().zip(&self.slots) {
+            let at = if let Some(started) = slot.started {
+                let elapsed = now.saturating_duration_since(started).as_millis() as u64;
+                let cycle = (m.duration_ms() + m.repeat_delay_ms as u64).max(1);
+                let into = elapsed % cycle;
+                let boundary = next_boundary_after(&m.steps, into).unwrap_or(cycle);
+                started + Duration::from_millis(elapsed - into + boundary)
+            } else if slot.phase(m) == 1 {
+                match slot.down_since {
+                    Some(down) => down + Duration::from_millis(m.activation_ms as u64),
+                    None => continue,
+                }
+            } else {
+                continue;
+            };
+            next = Some(next.map_or(at, |n: Instant| n.min(at)));
+        }
+        next
+    }
+
+    /// A macro is playing or arming (hold to activate), so its output can
+    /// change without new input.
+    pub fn needs_ticks(&self) -> bool {
+        self.macros
+            .iter()
+            .zip(&self.slots)
+            .any(|(m, s)| s.phase(m) != 0)
+    }
+
+    /// Whether any macro is playing (as [`MacroRunner::playing`] is
+    /// non-empty), without allocating: for checks on every idle tick.
+    pub fn is_playing(&self) -> bool {
+        self.slots.iter().any(|s| s.started.is_some())
     }
 
     /// IDs of macros currently playing (including toggled-on macros in their
@@ -1127,6 +1224,319 @@ mod tests {
                 .south,
             "can start again"
         );
+    }
+
+    // ---- Reliability (Phase 3 audit) ----------------------------------------
+
+    /// Physical state with these triggers held.
+    fn held(buttons: &[MacroButton]) -> ControllerState {
+        let mut s = ControllerState::default();
+        for b in buttons {
+            b.set(&mut s, true);
+        }
+        s
+    }
+
+    #[test]
+    fn a_macro_never_releases_a_button_another_macro_holds() {
+        let t0 = Instant::now();
+        // A holds Cross for 1 s, then releases it. B taps Cross 100 ms at a
+        // time, starting later and ending earlier.
+        let mut a = sample("a", Some(MacroButton::LeftStick));
+        a.steps = vec![
+            hold(&[MacroButton::South], 1000),
+            release(&[MacroButton::South], 0),
+        ];
+        let mut b = sample("b", Some(MacroButton::RightStick));
+        b.steps = vec![step(&[MacroButton::South], 100, 0)];
+        let (_, mut r) = runner(vec![a, b]);
+        let both = held(&[MacroButton::LeftStick, MacroButton::RightStick]);
+        let only_a = held(&[MacroButton::LeftStick]);
+        assert!(frame(&mut r, &only_a, t0).buttons.south, "A holds Cross");
+        assert!(
+            frame(&mut r, &both, at(t0, 200)).buttons.south,
+            "B starts tapping too"
+        );
+        // B's tap ends at 300 ms: Cross stays down because A still holds it.
+        assert!(
+            frame(&mut r, &only_a, at(t0, 350)).buttons.south,
+            "B ending doesn't release A's hold"
+        );
+        assert_eq!(r.playing(), vec!["a".to_owned()]);
+        // A releases at 1000 ms while B taps again: B's press survives A's release.
+        frame(&mut r, &held(&[]), at(t0, 400));
+        assert!(frame(&mut r, &both, at(t0, 990)).buttons.south);
+        assert!(
+            frame(&mut r, &both, at(t0, 1010)).buttons.south,
+            "A's release step doesn't release B's press"
+        );
+        // Both finished: nothing left held.
+        assert!(!frame(&mut r, &held(&[]), at(t0, 1200)).buttons.south);
+        assert!(!r.is_playing());
+    }
+
+    #[test]
+    fn stopping_one_macro_leaves_the_others_playing() {
+        let t0 = Instant::now();
+        let mut a = two_step(PlaybackMode::RepeatWhileHeld);
+        a.id = "a".into();
+        a.trigger = Some(MacroButton::LeftStick);
+        let mut b = sample("b", Some(MacroButton::RightStick));
+        b.mode = PlaybackMode::Toggle;
+        b.steps = vec![step(&[MacroButton::DpadUp], 100, 50)];
+        let (_, mut r) = runner(vec![a, b]);
+        // B toggled on, A held.
+        frame(&mut r, &held(&[MacroButton::RightStick]), t0);
+        let out = frame(&mut r, &held(&[MacroButton::LeftStick]), at(t0, 10));
+        assert!(out.buttons.south && out.dpad.up());
+        // A's trigger released: A stops at once, B keeps going.
+        let out = frame(&mut r, &held(&[]), at(t0, 20));
+        assert!(!out.buttons.south, "A stopped");
+        assert!(out.dpad.up(), "B unaffected");
+        assert_eq!(r.playing(), vec!["b".to_owned()]);
+    }
+
+    #[test]
+    fn repeat_while_held_survives_rapid_press_release_cycles() {
+        // Pressed and released on alternate frames 500 times (a frame every
+        // 4 ms, the USB report pace): output follows the trigger exactly and
+        // nothing is left held after the last release.
+        let t0 = Instant::now();
+        let (_, mut r) = runner(vec![two_step(PlaybackMode::RepeatWhileHeld)]);
+        let down = pressed(MacroButton::RightStick);
+        let up = ControllerState::default();
+        for i in 0..1000u64 {
+            let press = i % 2 == 0;
+            let out = frame(&mut r, if press { &down } else { &up }, at(t0, i * 4));
+            assert_eq!(out.buttons.south, press, "frame {i}");
+            assert!(!out.buttons.right_stick, "trigger stays hidden");
+            assert_eq!(r.is_playing(), press, "frame {i}");
+        }
+        assert_eq!(frame(&mut r, &up, at(t0, 4004)), up);
+    }
+
+    #[test]
+    fn toggle_held_down_for_a_long_time_toggles_once() {
+        let t0 = Instant::now();
+        let (_, mut r) = runner(vec![two_step(PlaybackMode::Toggle)]);
+        let down = pressed(MacroButton::RightStick);
+        frame(&mut r, &down, t0);
+        // 10 s held: still on, never toggled back off.
+        for ms in (4..10_000).step_by(4) {
+            frame(&mut r, &down, at(t0, ms));
+            assert!(r.is_playing(), "still on at {ms} ms");
+        }
+        frame(&mut r, &ControllerState::default(), at(t0, 10_004));
+        assert!(r.is_playing(), "release doesn't toggle");
+        frame(&mut r, &down, at(t0, 10_008));
+        assert!(!r.is_playing(), "the second press turns it off");
+        assert!(!frame(&mut r, &down, at(t0, 10_012)).buttons.south);
+    }
+
+    #[test]
+    fn long_running_repeat_has_no_timing_drift() {
+        // Cycle = 250 ms sequence + 50 ms pause = 300 ms. After an hour of
+        // repeating, each pass still starts exactly on a 300 ms boundary:
+        // Cross is down 0–100 ms into a pass, Circle 150–250, nothing 250–300.
+        let t0 = Instant::now();
+        let (_, mut r) = runner(vec![two_step(PlaybackMode::RepeatWhileHeld)]);
+        let down = pressed(MacroButton::RightStick);
+        frame(&mut r, &down, t0);
+        let hour = 3_600_000u64;
+        for pass in [1u64, 1_000, hour / 300 - 1, hour / 300] {
+            let base = pass * 300;
+            let o = frame(&mut r, &down, at(t0, base + 1));
+            assert!(
+                o.buttons.south && !o.buttons.east,
+                "pass {pass}: Cross at +1 ms"
+            );
+            let o = frame(&mut r, &down, at(t0, base + 99));
+            assert!(o.buttons.south, "pass {pass}: Cross still at +99 ms");
+            let o = frame(&mut r, &down, at(t0, base + 100));
+            assert!(!o.buttons.south, "pass {pass}: released at +100 ms");
+            let o = frame(&mut r, &down, at(t0, base + 150));
+            assert!(o.buttons.east, "pass {pass}: Circle at +150 ms");
+            let o = frame(&mut r, &down, at(t0, base + 260));
+            assert!(!o.buttons.south && !o.buttons.east, "pass {pass}: pause");
+        }
+    }
+
+    #[test]
+    fn stop_all_also_ends_a_play_once_macro_mid_sequence() {
+        let t0 = Instant::now();
+        let mut m = two_step(PlaybackMode::Once);
+        m.repeat_count = 5;
+        let (lib, mut r) = runner(vec![m]);
+        frame(&mut r, &pressed(MacroButton::RightStick), t0);
+        frame(&mut r, &ControllerState::default(), at(t0, 10));
+        assert!(
+            frame(&mut r, &ControllerState::default(), at(t0, 50))
+                .buttons
+                .south
+        );
+        lib.request_stop_all();
+        let idle = ControllerState::default();
+        assert_eq!(
+            frame(&mut r, &idle, at(t0, 60)),
+            idle,
+            "nothing pressed after Stop All"
+        );
+        assert!(!r.is_playing());
+        assert_eq!(
+            frame(&mut r, &idle, at(t0, 400)),
+            idle,
+            "and it doesn't resume"
+        );
+    }
+
+    #[test]
+    fn hidden_triggers_list_armed_macros_that_hide_their_trigger() {
+        let mut a = two_step(PlaybackMode::Once); // R3, hides its trigger
+        a.id = "a".into();
+        let mut b = sample("b", Some(MacroButton::LeftStick));
+        b.block_trigger = false; // L3 stays visible
+        let mut c = sample("c", Some(MacroButton::North));
+        c.enabled = false; // off: hides nothing
+        let (lib, r) = runner(vec![a, b, c]);
+        assert_eq!(r.hidden_triggers(), MacroButton::RightStick.bit());
+        lib.set_suspended(true);
+        assert_eq!(r.hidden_triggers(), 0, "nothing hidden while recording");
+        lib.set_suspended(false);
+        assert_eq!(r.hidden_triggers(), MacroButton::RightStick.bit());
+    }
+
+    #[test]
+    fn boundaries_within_a_pass() {
+        // Cross 100 ms, wait 50, Circle 100 ms, wait 0 → 100, 150, 250.
+        let steps = two_step(PlaybackMode::Once).steps;
+        assert_eq!(next_boundary_after(&steps, 0), Some(100));
+        assert_eq!(next_boundary_after(&steps, 99), Some(100));
+        assert_eq!(next_boundary_after(&steps, 100), Some(150));
+        assert_eq!(next_boundary_after(&steps, 150), Some(250));
+        assert_eq!(next_boundary_after(&steps, 250), None);
+        // Hold and release actions change output only at their waits' ends.
+        let hr = vec![
+            hold(&[MacroButton::West], 40),
+            release(&[MacroButton::West], 10),
+        ];
+        assert_eq!(next_boundary_after(&hr, 0), Some(40));
+        assert_eq!(next_boundary_after(&hr, 40), Some(50));
+    }
+
+    #[test]
+    fn next_change_is_each_press_and_release_of_every_playing_macro() {
+        let t0 = Instant::now();
+        // Repeat While Held: 250 ms sequence + 50 ms pause = 300 ms cycle.
+        let (_, mut r) = runner(vec![two_step(PlaybackMode::RepeatWhileHeld)]);
+        assert_eq!(r.next_change(), None, "nothing playing");
+        assert!(!r.needs_ticks());
+        let down = pressed(MacroButton::RightStick);
+        frame(&mut r, &down, t0);
+        assert!(r.needs_ticks());
+        for (now, next) in [
+            (0, 100),
+            (1, 100),
+            (100, 150),
+            (149, 150),
+            (150, 250),
+            (250, 300),
+            (299, 300),
+            (300, 400),
+            (3_600_150, 3_600_250),
+        ] {
+            frame(&mut r, &down, at(t0, now));
+            assert_eq!(r.next_change(), Some(at(t0, next)), "at {now} ms");
+        }
+        // Every boundary it names is a real change of output.
+        let (_, mut r) = runner(vec![two_step(PlaybackMode::RepeatWhileHeld)]);
+        let mut t = 0u64;
+        let mut prev = frame(&mut r, &down, at(t0, 0));
+        for _ in 0..12 {
+            let next = r.next_change().unwrap();
+            let ms = next.duration_since(t0).as_millis() as u64;
+            let before = frame(&mut r, &down, at(t0, ms - 1));
+            assert_eq!(before, prev, "no change before {ms} ms");
+            let after = frame(&mut r, &down, next);
+            assert_ne!(after, before, "a change at {ms} ms");
+            prev = after;
+            t = ms;
+        }
+        frame(&mut r, &ControllerState::default(), at(t0, t + 1));
+        assert_eq!(r.next_change(), None, "released: nothing to wake for");
+    }
+
+    #[test]
+    fn a_boundary_passed_since_the_last_evaluation_is_still_due() {
+        // A frame just before a boundary changes nothing; asking afterwards,
+        // once the boundary has passed, must still name it, not the next one.
+        let t0 = Instant::now();
+        let (_, mut r) = runner(vec![two_step(PlaybackMode::RepeatWhileHeld)]);
+        let down = pressed(MacroButton::RightStick);
+        frame(&mut r, &down, t0);
+        frame(&mut r, &down, at(t0, 99)); // Cross still down
+        assert_eq!(
+            r.next_change(),
+            Some(at(t0, 100)),
+            "the release at 100 ms is still due"
+        );
+    }
+
+    #[test]
+    fn next_change_covers_hold_to_activate_and_the_soonest_macro() {
+        let t0 = Instant::now();
+        let mut slow = hold_to_activate(PlaybackMode::Once); // 300 ms on R3
+        slow.id = "slow".into();
+        let mut fast = sample("fast", Some(MacroButton::LeftStick));
+        fast.steps = vec![step(&[MacroButton::DpadUp], 30, 0)];
+        let (lib, mut r) = runner(vec![slow, fast]);
+        let mut both = pressed(MacroButton::RightStick);
+        frame(&mut r, &both, t0);
+        frame(&mut r, &both, at(t0, 10));
+        assert_eq!(
+            r.next_change(),
+            Some(at(t0, 300)),
+            "arming: wake when the hold is long enough"
+        );
+        assert!(r.needs_ticks());
+        MacroButton::LeftStick.set(&mut both, true);
+        frame(&mut r, &both, at(t0, 100));
+        assert_eq!(r.next_change(), Some(at(t0, 130)), "the soonest of the two");
+        lib.set_suspended(true);
+        assert_eq!(r.next_change(), None, "nothing while recording");
+    }
+
+    #[test]
+    fn stop_all_on_the_exact_frame_of_a_press_presses_nothing() {
+        // Cross is due again at 300 ms (next pass). Stop All arrives in that
+        // very frame: the press must not appear, not even for one frame.
+        let t0 = Instant::now();
+        let (lib, mut r) = runner(vec![two_step(PlaybackMode::RepeatWhileHeld)]);
+        let down = pressed(MacroButton::RightStick);
+        frame(&mut r, &down, t0);
+        assert!(!frame(&mut r, &down, at(t0, 299)).buttons.south);
+        lib.request_stop_all();
+        let out = frame(&mut r, &down, at(t0, 300));
+        assert!(!out.buttons.south, "no press on the cancelled frame");
+        assert!(!out.buttons.right_stick, "trigger still hidden while held");
+        assert!(!r.is_playing());
+        assert_eq!(r.next_change(), None, "nothing scheduled after Stop All");
+        // And at the exact frame a release is due, Stop All releases too.
+        let (lib, mut r) = runner(vec![two_step(PlaybackMode::RepeatWhileHeld)]);
+        frame(&mut r, &down, t0);
+        assert!(frame(&mut r, &down, at(t0, 99)).buttons.south);
+        lib.request_stop_all();
+        assert!(!frame(&mut r, &down, at(t0, 100)).buttons.south);
+    }
+
+    #[test]
+    fn is_playing_matches_playing() {
+        let t0 = Instant::now();
+        let (_, mut r) = runner(vec![two_step(PlaybackMode::Toggle)]);
+        assert!(!r.is_playing() && r.playing().is_empty());
+        frame(&mut r, &pressed(MacroButton::RightStick), t0);
+        assert!(r.is_playing() && r.playing().len() == 1);
+        r.stop_all();
+        assert!(!r.is_playing() && r.playing().is_empty());
     }
 
     #[test]

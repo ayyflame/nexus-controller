@@ -1,4 +1,5 @@
-# Checks NEXUS's virtual Xbox 360 controller against Windows' real XInput API.
+# Checks NEXUS's virtual Xbox 360 controller against Windows' real XInput API,
+# and its virtual DualShock 4 against Windows' HID stack.
 #
 # Run manually (Actions tab → "XInput loopback check" → Run workflow).
 #
@@ -58,6 +59,13 @@ jobs:
 
       - name: Read the virtual controller back through XInput
         run: cargo test -p nexus-virtual-controller --locked --test xinput_loopback -- --ignored --nocapture
+
+      # Virtual DualShock 4 (same driver): appears once as 054C:05C4, is
+      # classified as virtual from the real PnP tree (so NEXUS never reads its
+      # own output), and every control reads back through Windows HID.
+      - name: Read the virtual DualShock 4 back through Windows HID
+        if: success() || failure()
+        run: cargo test -p nexus-virtual-controller --locked --test ds4_hid_loopback -- --ignored --nocapture --test-threads=1
 
       # Measurement only (high-rate feasibility): 125 to 8000 updates per
       # second through ViGEmBus alone, then through the whole NEXUS engine

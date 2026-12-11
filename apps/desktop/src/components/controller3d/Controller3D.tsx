@@ -17,8 +17,8 @@ import { useShownModel } from "../../hooks/useShownModel";
 import { describeState } from "../../lib/controllerView";
 import type { ButtonMark } from "../../lib/buttonMapping";
 import type { ControllerState, MacroButton } from "../../types/engine";
-import { applyFinish, applyVisual, buildModel, type BuiltModel, type Finish, type PartNode } from "./modelParts";
-import { useFinish } from "../../lib/controllerViewMode";
+import { applyFinish, applyVisual, buildModel, type BuiltModel, type PartNode } from "./modelParts";
+import { PRESETS, skinOf, useAppearance, type Appearance } from "../../lib/appearance";
 import { useWindowActive } from "../../hooks/useWindowActive";
 import { Icon } from "../Icons";
 
@@ -83,7 +83,8 @@ export default function Controller3D({ state, live, selected = null, onSelect, m
   const [view, setView] = useState<ViewName | null>("default");
   const [interacted, setInteracted] = useState(false);
   const [credit, setCredit] = useState(false);
-  const [finish, setFinish] = useFinish();
+  const [appearance, setAppearance] = useAppearance();
+  const lookName = PRESETS.find((x) => x.id === appearance.preset)?.label ?? "Midnight Black";
   const counter = useRef(0);
   const go = (v: ViewName) => { setView(v); setRequest({ kind: "view", view: v, n: ++counter.current }); };
   const zoom = (factor: number) => setRequest({ kind: "zoom", factor, n: ++counter.current });
@@ -117,9 +118,11 @@ export default function Controller3D({ state, live, selected = null, onSelect, m
     <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoom(1 / 1.18)}>+</button>
     <span className="c3d-sep" aria-hidden="true" />
     {shown.spec.finishes && <>
-      <button type="button" className={`c3d-finish ${finish}`} onClick={() => setFinish(finish === "black" ? "white" : "black")}
-        title={`Colour: ${finish === "black" ? "Midnight Black" : "White"} (click to change)`}
-        aria-label={`Controller colour: ${finish === "black" ? "Midnight Black" : "White"}. Change`}><i /></button>
+      <button type="button" className={`c3d-finish ${appearance.preset === "white" ? "white" : "black"}`}
+        onClick={() => setAppearance({ ...appearance, preset: appearance.preset === "white" ? "midnightBlack" : "white" })}
+        title={`Colour: ${lookName} (click for ${appearance.preset === "white" ? "Midnight Black" : "White"}; more in Settings › General)`}
+        aria-label={`Controller colour: ${lookName}. Change`}>
+        <i style={appearance.preset === "custom" ? { background: appearance.body } : undefined} /></button>
       <span className="c3d-sep" aria-hidden="true" />
     </>}
     <button type="button" aria-label="3D model credit" aria-expanded={credit} title="3D model credit" onClick={() => setCredit((c) => !c)}><Icon name="info" size={14} /></button>
@@ -141,7 +144,7 @@ export default function Controller3D({ state, live, selected = null, onSelect, m
         <Scene />
         <CameraRig request={request} onUserMove={userMoved} />
         <ControllerModel key={which} url={shown.url} spec={shown.spec}
-          vis={stableVis} visKey={visKey} selected={selected} hovered={hovered} marks={stableMarks} pick={pick} finish={finish} accent={accentSelection}
+          vis={stableVis} visKey={visKey} selected={selected} hovered={hovered} marks={stableMarks} pick={pick} appearance={appearance} accent={accentSelection}
           onAnchors={onAnchors ? reportAnchors : undefined} />
       </Canvas>
 
@@ -196,9 +199,9 @@ function Scene() {
 }
 
 /** The model: loaded once, split into controls, updated only when what is visible changes. */
-function ControllerModel({ url, spec, vis, visKey, selected, hovered, marks, pick, onAnchors, finish, accent }: {
+function ControllerModel({ url, spec, vis, visKey, selected, hovered, marks, pick, onAnchors, appearance, accent }: {
   url: string; spec: ModelSpec; accent: boolean;
-  vis: Visual3D; visKey: string; selected: MacroButton | null; hovered: MacroButton | null; finish: Finish;
+  vis: Visual3D; visKey: string; selected: MacroButton | null; hovered: MacroButton | null; appearance: Appearance;
   marks?: Partial<Record<MacroButton, ButtonMark>>; pick?: Pick; onAnchors?: (a: Anchors) => void;
 }) {
   const gltf = useLoader(GLTFLoader, url);
@@ -211,11 +214,11 @@ function ControllerModel({ url, spec, vis, visKey, selected, hovered, marks, pic
   const active = useWindowActive();
   useLayoutEffect(() => {
     if (!active) return;
-    applyFinish(model, finish);
+    applyFinish(model, skinOf(appearance));
     applyVisual(model, vis, selected, hovered, accent);
     invalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, visKey, selected, hovered, finish, invalidate, active, accent]);
+  }, [model, visKey, selected, hovered, appearance, invalidate, active, accent]);
 
   // Stable across renders: new handler props would make the 3D library
   // schedule a redraw on every status update.

@@ -1,9 +1,9 @@
 # NEXUS Controller Engine
 
-NEXUS is a Windows 11 app that remaps and fine-tunes a **Sony DualSense (PS5) or DualShock 4 (PS4) connected by USB** and sends the result to games as a **virtual Xbox 360 controller**.
+NEXUS is a Windows 11 app that remaps and fine-tunes a **Sony DualSense (PS5) or DualShock 4 (PS4) connected by USB** and sends the result to games as a **virtual Xbox 360 controller** (or, for games that support PlayStation controllers, a **virtual DualShock 4**).
 
 ```
-DualSense or DualShock 4 (USB) → NEXUS: sticks, triggers, remapping, layers, macros → virtual Xbox 360 controller → Windows games
+DualSense or DualShock 4 (USB) → NEXUS: sticks, triggers, remapping, layers, macros → virtual Xbox 360 or DualShock 4 controller → Windows games
 ```
 
 Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, with SQLite storage and Windows HID. NEXUS is a personal project for its owner and a few friends(Vibe Coded Slop).
@@ -38,7 +38,7 @@ Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, wi
 
 ### Interactive 3D controller
 - Your controller as a 3D model that follows the real controller (a DualSense model or a DualShock 4 model, whichever is connected): buttons light up, sticks tilt, L2/R2 swing with their pressure, touches appear on the touchpad.
-- Drag to rotate, scroll to zoom, Front/Rear/Top views, Midnight Black or White.
+- Drag to rotate, scroll to zoom, Front/Rear/Top views. DualSense colour: Midnight Black, White or your own body and lettering colours (*Settings › General › Controller appearance*, this PC only). The DualShock 4 model keeps its own colours.
 - Shown on the Dashboard, *Mapping*, the Live Viewer and Macro Studio, always as the 3D model of whichever controller is connected, DualSense or DualShock 4.
 
 ### Macro Studio
@@ -49,7 +49,8 @@ Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, wi
 - Linked with *Mapping*: show a macro's button there, start a new macro for a button, or remove a button's macro without deleting it.
 - Type each action's **press time** and **wait** in milliseconds, edit several at once, scale a recorded rhythm, with a live preview and undo/redo.
 - Warnings when a press is too short or too close to the next for a game to see it; conflicting triggers are blocked; the trigger button can be hidden from games.
-- Macros start from the physical button, so remapping never breaks them.
+- Macros start from the physical button, so remapping never breaks them. A trigger hidden from games stays hidden even if it is also remapped (the Mapping page warns about that combination).
+- **Timing:** steps land at their scheduled time rather than at the next controller report (about 0.1 ms median in simulation instead of up to 4 ms late; Windows not yet measured, see [`docs/phase-4-engineering.md`](docs/phase-4-engineering.md#3-macro-engine); Phase 5 status, what was and wasn't verified on Windows: [`docs/phase-5-engineering.md`](docs/phase-5-engineering.md); the Windows test procedure: [`tests/windows-validation.md`](tests/windows-validation.md) and [`docs/phase-6-engineering.md`](docs/phase-6-engineering.md)).
 
 ### Profiles
 - Each profile keeps its own sticks, triggers, mapping, layers, gyro, touchpad, lighting and output settings.
@@ -59,6 +60,7 @@ Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, wi
 - Shows which controllers a profile fully works with: settings for the Mute button or the player lights do nothing on a DualShock 4.
 - Switching profile (by hand or by a game) applies the settings and the macros as one change: no controller report is ever processed with half of a switch.
 - **Automatic switching** when a linked game (`.exe`) is in the foreground. Pick the game from the programs you used recently, or type its file name.
+- **A profile per controller type** (*Profiles › Use for*): "a DualSense" and/or "a DualShock 4". NEXUS switches to it when the connected controllers are all of that type, unless a game's profile is in use. Not yet tested with real controllers.
 - Macros are shared by all profiles. Import/export and backups.
 - **Restore points:** a backup every day (last 14 kept), before every restore and before every update, all restorable from *Profiles*. Restoring saves a safety copy first.
 
@@ -71,8 +73,10 @@ Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, wi
 - **Performance:** an overview first (report rate, time inside NEXUS, virtual controller submission, findings), then four parts: controller reports (spacing, late and dropped reports), processing in NEXUS split by stage, virtual controller submission (driver call, slow calls), and end to end, which NEXUS can't measure and says so. Findings say what to do; the settings in effect are shown read-only. Measurements: [`docs/performance.md`](docs/performance.md); what a slow driver call does: [`docs/driver-performance.md`](docs/driver-performance.md).
 - **Diagnostics** (*Settings › HID Devices*): raw reports, the engine log, a Report Inspector and a shareable diagnostics report. The report includes the virtual controller's status and errors; serial numbers, MAC addresses, your Windows account name, folder paths, and profile and macro contents are left out.
 
-### Virtual Xbox 360 output
+### Virtual Xbox 360 or DualShock 4 output
 - Games see a standard *Controller (XBOX 360 For Windows)* after all processing, remapping and macros.
+- **DualShock 4 output** (same driver, nothing else to install): games with PlayStation controller support see a *Wireless Controller* (054C:05C4) instead, with PlayStation button icons. Games that read only Xbox controllers don't see it. It carries sticks, buttons, D-pad, triggers, PS and touchpad click; touch position, gyro and the light bar aren't passed through. **Not yet verified on Windows**: the Windows check is `ds4_hid_loopback` in the *XInput loopback check* workflow ([`docs/virtual-output.md`](docs/virtual-output.md#dualshock-4-output)).
+- NEXUS never reads its own virtual DualShock 4 back as a controller: it recognises it as virtual, and if Windows can't say where a 054C:05C4 controller comes from, NEXUS won't create a virtual DualShock 4 for it.
 - NEXUS shows whether it's connected, its player slot, and when it's reconnecting after a driver error.
 - **No stuck buttons:** a neutral state is sent when the virtual controller goes away, when NEXUS quits, on a profile change while the controller is silent, and after 8 unreadable reports in a row.
 - **No late presses:** if NEXUS falls 8 ms or more behind (usually because the virtual controller driver was slow), it skips the reports Windows queued meanwhile and sends only the newest state. Old presses are never replayed late; a tap made entirely during such a delay is dropped.
@@ -169,11 +173,11 @@ Full details: [`docs/game-output.md`](docs/game-output.md).
 - **DualShock 4:**
   - only Sony's two revisions (CUH-ZCT1, CUH-ZCT2) are recognised. Third-party "DS4-compatible" pads with other USB IDs aren't, and ones that use Sony's IDs are untested;
   - Share appears as *Create* in the button lists, since both sit in the same place.
-- **One controller type out:** games see a virtual **Xbox 360** controller. DualShock 4 output, adaptive triggers, the light bar, gyro and touchpad position aren't passed to games, and rumble from games doesn't reach the controller. Games show Xbox button icons.
+- **Output types:** games see a virtual **Xbox 360** or **DualShock 4** controller. Adaptive triggers, the light bar, gyro and touchpad position aren't passed to games, and rumble from games doesn't reach the controller. With Xbox 360 output games show Xbox button icons. DualShock 4 output hasn't been checked on Windows yet.
 - **ViGEmBus is retired** by its developer (2023). It works on Windows 11 today, but if a future Windows update breaks it there are no fixes from upstream. NEXUS labels virtual output *experimental*; the replacement options are evaluated in [`docs/virtual-driver-evaluation.md`](docs/virtual-driver-evaluation.md#long-term-update-2026-11-20-what-could-replace-vigembus).
 - **Anti-cheat:** some games block virtual controllers or macros. NEXUS never hides from anti-cheat or touches game processes; don't use it where a game's rules forbid it.
 - **Player slot:** many games only listen to player 1. If another Xbox-type controller is connected first, NEXUS becomes player 2 (the Dashboard checklist says so).
-- **Double input:** games and Steam with PlayStation support see both the PlayStation controller and NEXUS's Xbox controller unless you turn that support off or use HidHide.
+- **Double input:** games and Steam with PlayStation support see both the PlayStation controller and NEXUS's virtual controller unless you turn that support off or use HidHide. With DualShock 4 output this is more likely, since both are PlayStation controllers.
 - **Slow driver calls:** if the virtual-controller driver stalls, NEXUS skips the input it queued meanwhile rather than sending it late; a tap made entirely during such a stall is lost.
 - **Not code-signed yet:** SmartScreen warns on first install ([`docs/code-signing.md`](docs/code-signing.md)).
 - **Windows 11, 64-bit only.** Windows 10 and ARM aren't supported.
@@ -247,7 +251,7 @@ cd apps\desktop; npm run typecheck; npm test; npm run build
 - `crates/`:
   - `controller-core` (state model), `dualsense` (report parsing), `device-manager` (HID, reconnect, reader threads);
   - `input-processing` (sticks, triggers, remap, layers), `macro-engine`, `profile-manager` (SQLite);
-  - `virtual-controller` (ViGEmBus, Xbox 360 translation), `engine`, `telemetry`, `app-detect`, `updates`.
+  - `virtual-controller` (ViGEmBus, Xbox 360 and DualShock 4 translation), `engine`, `telemetry`, `app-detect`, `updates`.
 
 </details>
 

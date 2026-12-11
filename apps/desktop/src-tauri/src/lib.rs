@@ -288,6 +288,8 @@ pub fn run() {
             commands::find_conflicts,
             commands::set_profile_games,
             commands::recent_programs,
+            commands::get_controller_profiles,
+            commands::set_controller_profile,
             commands::get_auto_switch,
             commands::set_auto_switch,
             commands::list_templates,

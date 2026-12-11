@@ -92,7 +92,7 @@ The engine status carries both states: `input` (physical) and `processed` (what 
 - **Library edits.** Changing the library stops running macros. A trigger that is already held never starts a macro by itself; it must be pressed again.
 - **Recording.** While recording, macros are paused, so pressing a trigger doesn't play a macro into your recording. A disconnect mid-recording stops it and keeps what was captured.
 
-**Timing.** Macro output changes when the controller sends a report (about every 4 ms over USB), with an idle fallback, so timing resolution is a few milliseconds, plus Windows scheduling delay. Times are stored and shown in whole milliseconds, but NEXUS doesn't promise millisecond-exact playback; games then read the virtual controller once per frame.
+**Timing.** While a macro plays, NEXUS wakes at each step boundary instead of waiting for the next controller report, so presses and releases are no longer up to one report (about 4 ms) late. Measured in simulation: about 0.1 ms median, under 0.25 ms worst case; on Windows this relies on a high-resolution timer and **hasn't been measured yet** ([`phase-4-engineering.md`](phase-4-engineering.md#3-macro-engine)). Times are stored and shown in whole milliseconds, and games still read the virtual controller once per frame.
 
 **Scope.** Macros cover user-triggered button sequences only:
 
@@ -127,7 +127,7 @@ Recorded or built macros can be retimed at any time. There is no need to record 
 - **Limits:** press time is 20–10,000 ms, wait is 0–10,000 ms, and a macro can have up to 200 actions. Only whole milliseconds are accepted. A value outside the limits is not stored and is not rounded or limited for you: on Enter the field keeps what you typed and says why; on leaving it shows the stored value again with a "Not changed" note.
 - **Saving:** timing is part of the saved macro, so it is kept by saving, duplicating, exporting and importing.
 - **Behaviour unchanged:** Play Once, Repeat While Held and Toggle work the same. Each mode simply plays the edited timing.
-- **Precision:** timing follows controller reports, about every 4 ms over USB.
+- **Precision:** steps land at their scheduled time (sub-millisecond in simulation; Windows not yet measured), not at the next controller report.
 
 ## Recording rules and timing checks
 
@@ -137,4 +137,4 @@ Recorded or built macros can be retimed at any time. There is no need to record 
 - **Preview:** for Repeat While Held and Toggle, **Play preview (loops)** repeats with the pause between repeats, exactly like the engine, until you press Stop.
 - **Millisecond fields:** an empty or invalid field reverts. Out-of-range values are limited, and the field then shows the stored value. Leaving a field unchanged creates no undo step.
 - **Overlapping holds:** when a button is still held while another is pressed (for example L2 held while tapping R2), the recording keeps it held: it becomes *Press & keep held* and a matching *Release*, so playback matches what you did.
-- **Known limits:** timing resolution is one controller report (about 4 ms over USB). A press shorter than that can't be recorded.
+- **Known limits:** recording still samples one controller report at a time (about 4 ms over USB): a press shorter than that can't be recorded.

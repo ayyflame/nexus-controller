@@ -30,6 +30,11 @@ use nexus_controller_core::{Button, ControllerState};
 pub trait InputProcessor: Send {
     fn name(&self) -> &'static str;
     fn process(&mut self, state: &mut ControllerState);
+    /// Buttons that something outside this stage (a macro that hides its
+    /// trigger) has taken over: the stage treats them as not pressed for
+    /// remapping, so they reach games neither as themselves nor as what they
+    /// are remapped to. Layers, combinations and gyro still see them.
+    fn set_hidden_inputs(&mut self, _mask: u32) {}
     /// Index of the mapping layer this stage has active, if it has layers.
     fn active_layer(&self) -> Option<usize> {
         None
@@ -100,6 +105,13 @@ impl ProcessingPipeline {
 
     pub fn stage_names(&self) -> Vec<&'static str> {
         self.stages.iter().map(|s| s.name()).collect()
+    }
+
+    /// See [`InputProcessor::set_hidden_inputs`]; applies to every stage.
+    pub fn set_hidden_inputs(&mut self, mask: u32) {
+        for stage in &mut self.stages {
+            stage.set_hidden_inputs(mask);
+        }
     }
 
     pub fn run(&mut self, input: &ControllerState) -> ControllerState {

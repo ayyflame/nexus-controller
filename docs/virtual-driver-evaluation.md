@@ -1,6 +1,6 @@
 # Virtual Controller Driver Evaluation
 
-Status: **experimental ViGEmBus backend approved for Milestone 2 (2026-11-15). Production driver selection remains open.** Nothing is installed or bundled. The engine still ships with `UnavailableBackend`.
+Status: **experimental ViGEmBus backend approved for Milestone 2 (2026-11-15). Production driver selection remains open.** Nothing is installed or bundled. *(2026-11-27: the backend now offers both approved output types, Xbox 360 and DualShock 4; DualShock 4 is not yet verified on Windows. See [`virtual-output.md`](virtual-output.md#dualshock-4-output).)*
 
 ## Approved conditions (Milestone 1 review)
 
@@ -125,6 +125,18 @@ Reports that DS4Windows moved to VIIPER as its only backend come from third-part
    - anti-cheat behaviour in the games NEXUS users play.
 3. **Don't adopt libvirtualhid** for this purpose: no Xbox 360 output on Windows, plus a paid, source-available driver.
 4. **Trigger for switching:** a Windows update that breaks ViGEmBus, a security advisory against it, or VIIPER passing the evaluation above with latency equal or better.
+
+### Re-check (2026-11-28, Phase 4)
+
+Nothing changes the recommendation: **keep ViGEmBus 1.22** (now used for both Xbox 360 and DualShock 4 output).
+
+- ViGEmBus: still archived; 1.22.0 (Nov 2023) is final.
+- VIIPER: its documentation lists Xbox 360 and a USB DualShock 4 (V1) device. On Windows it needs the usbip-win2 kernel driver; a Windows app built on it calls every current release experimental *(secondary)*.
+- VirtualPad (the ViGEm author's successor) is proprietary; limits on redistributing its installer are reported in a DS4Windows discussion *(secondary)*.
+- DS4Windows' main repository was archived in March 2026 *(secondary)*; it still depends on ViGEmBus.
+- Next step when a switch is needed: a `ViiperBackend` prototype behind `VirtualControllerBackend`, measured with `crates/engine/tests/macro_timing.rs` and the XInput / HID loopback checks. Nothing was installed or prototyped in Phase 4.
+
+Additional sources (2026-11-28): https://github.com/Alia5/VIIPER , https://alia5.github.io/VIIPER/main/devices/dualshock4/ , https://docs.nefarius.at/projects/ViGEm/End-of-Life/ , https://github.com/Ryochan7/DS4Windows/discussions/3124
 
 ### Sources (checked 2026-11-20)
 

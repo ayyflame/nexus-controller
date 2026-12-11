@@ -31,6 +31,7 @@ fn epoch() -> Instant {
 
 struct TimestampPad {
     last_submit_ns: Arc<AtomicU64>,
+    kind: VirtualOutputKind,
 }
 
 impl VirtualControllerBackend for TimestampPad {
@@ -41,13 +42,17 @@ impl VirtualControllerBackend for TimestampPad {
         BackendStatus::Ready { version: None }
     }
     fn supports(&self, kind: VirtualOutputKind) -> bool {
-        kind == VirtualOutputKind::Xbox360
+        kind != VirtualOutputKind::Disabled
     }
-    fn connect(&mut self, _: VirtualOutputKind) -> Result<VirtualDeviceHandle, OutputError> {
+    fn connect(&mut self, kind: VirtualOutputKind) -> Result<VirtualDeviceHandle, OutputError> {
+        self.kind = kind;
         Ok(VirtualDeviceHandle(1))
     }
     fn update(&mut self, _: VirtualDeviceHandle, s: &ControllerState) -> Result<(), OutputError> {
-        std::hint::black_box(nexus_virtual_controller::translate::to_xusb(s));
+        // Builds the report the real backend would send for this type.
+        std::hint::black_box(nexus_virtual_controller::translate::OutputReport::build(
+            self.kind, s,
+        ));
         self.last_submit_ns
             .store(epoch().elapsed().as_nanos() as u64, Ordering::Release);
         Ok(())
@@ -107,11 +112,16 @@ fn macro_r3() -> Macro {
 /// A report handler wired to a real engine `Shared`, Xbox 360 output and a
 /// playing Repeat While Held macro: the production hot path, minus USB.
 fn handler() -> (Engine, Box<dyn SessionHandler>, Arc<AtomicU64>) {
+    handler_for(VirtualOutputKind::Xbox360)
+}
+
+fn handler_for(output: VirtualOutputKind) -> (Engine, Box<dyn SessionHandler>, Arc<AtomicU64>) {
     let stamp = Arc::new(AtomicU64::new(0));
     let s = stamp.clone();
     let factory: OutputBackendFactory = Arc::new(move || {
         Box::new(TimestampPad {
             last_submit_ns: s.clone(),
+            kind: VirtualOutputKind::Disabled,
         })
     });
     let e = Engine::start(
@@ -119,7 +129,7 @@ fn handler() -> (Engine, Box<dyn SessionHandler>, Arc<AtomicU64>) {
         vec![Arc::new(nexus_dualsense::DualSenseDriver)],
         factory.clone(),
         EngineConfig {
-            initial_output: VirtualOutputKind::Xbox360,
+            initial_output: output,
             hotplug: false,
             ..Default::default()
         },
@@ -238,6 +248,77 @@ fn steady_state_reports_make_no_heap_allocations() {
 }
 
 #[test]
+fn dualshock4_output_makes_no_heap_allocations_per_report() {
+    let (e, mut h, stamp) = handler_for(VirtualOutputKind::DualShock4);
+    let raw = held_report();
+    let idle = Payload::neutral().usb_report();
+    let mut parser = DualSenseParser::new(ConnectionType::Usb);
+    h.on_report(&idle, parser.parse(&idle));
+    for _ in 0..300 {
+        h.on_report(&raw, parser.parse(&raw));
+    }
+    assert_eq!(
+        e.status().devices[0].output.active,
+        Some(VirtualOutputKind::DualShock4)
+    );
+    let before = stamp.load(Ordering::Acquire);
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            let parsed = parser.parse(&raw);
+            h.on_report(&raw, parsed);
+        }
+    });
+    assert!(stamp.load(Ordering::Acquire) > before);
+    assert_eq!(allocs, 0, "DualShock 4 output must not allocate per report");
+}
+
+#[test]
+fn idle_ticks_while_a_macro_plays_make_no_heap_allocations() {
+    // Between reports (or when reports pause) a playing macro is advanced on
+    // idle ticks. Those run as often as reads time out, so they must not
+    // allocate either.
+    let (_e, mut h, stamp) = handler();
+    let raw = held_report();
+    let idle = Payload::neutral().usb_report();
+    let mut parser = DualSenseParser::new(ConnectionType::Usb);
+    h.on_report(&idle, parser.parse(&idle));
+    for _ in 0..50 {
+        h.on_report(&raw, parser.parse(&raw)); // the macro starts and repeats
+    }
+    for _ in 0..50 {
+        h.on_idle();
+    }
+    let before = stamp.load(Ordering::Acquire);
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..1000 {
+            h.on_idle();
+        }
+    });
+    assert!(
+        stamp.load(Ordering::Acquire) > before,
+        "idle ticks kept the playing macro going"
+    );
+    println!(
+        "HOTPATH allocations per idle tick while playing: {:.2}",
+        allocs as f64 / 1000.0
+    );
+    assert_eq!(
+        allocs, 0,
+        "idle ticks while a macro plays must not allocate"
+    );
+    // The reader asks for the next wake-up before every read.
+    let (wake, allocs) = count_allocs(|| {
+        let mut w = None;
+        for _ in 0..1000 {
+            w = h.next_wake();
+        }
+        w
+    });
+    assert!(wake.is_some(), "a playing macro has a next change");
+    assert_eq!(allocs, 0, "next_wake must not allocate");
+}
+
+#[test]
 fn dualshock4_steady_state_reports_make_no_heap_allocations() {
     use nexus_dualshock4::synthetic::{button, Report};
     let (e, _, stamp) = handler();
@@ -252,6 +333,7 @@ fn dualshock4_steady_state_reports_make_no_heap_allocations() {
         Arc::new(move || {
             Box::new(TimestampPad {
                 last_submit_ns: s.clone(),
+                kind: VirtualOutputKind::Disabled,
             })
         })
     };
@@ -307,6 +389,7 @@ fn stick_swapping_and_stick_buttons_make_no_heap_allocations() {
         Arc::new(move || {
             Box::new(TimestampPad {
                 last_submit_ns: s.clone(),
+                kind: VirtualOutputKind::Disabled,
             })
         })
     };
