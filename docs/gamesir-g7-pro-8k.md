@@ -43,13 +43,19 @@ NEXUS adds nothing XInput doesn't report. Unknown button bits that appear are co
 
 ## Never reading NEXUS's own virtual controller
 
-NEXUS's virtual Xbox 360 controller is itself an XInput controller, so reading it back would create an input feedback loop. Three independent layers prevent that:
+NEXUS's virtual Xbox 360 controller is itself an XInput controller, so reading it back would create an input feedback loop. Three layers prevent that:
 
-1. **Identity:** ViGEmBus's virtual Xbox 360 controller reports 045E:028E; only 3537 is read.
-2. **Known slots:** whenever a virtual Xbox 360 controller is created or changes, the engine publishes the XInput slot Windows gave it (ViGEm's user index) to the XInput backend. Those slots are never opened, whatever they report.
-3. **Recheck while reading:** every poll checks layer 2 and every 250 ms the slot's identity is read again. If the slot became NEXUS's own, or now identifies as something else, the connection ends at once.
+1. **Identity:** ViGEmBus's virtual Xbox 360 controller reports 045E:028E; only 3537 is read. A slot whose identity Windows doesn't report is never read. This layer alone keeps NEXUS's own controller out.
+2. **Reported slots, checked against XInput:** whenever a virtual Xbox 360 controller is created or changes, the engine passes the player slot ViGEmBus reports for it to the XInput backend. Those slots are skipped, and a connection reading one re-checks the slot's identity at once (instead of at the next 250 ms re-check), **unless XInput identifies a GameSir in that slot**. Then the report is wrong and is ignored, and the GameSir keeps being read.
+3. **Recheck while reading:** every 250 ms the slot's identity is read again. If the slot now identifies as something else, the connection ends at once.
 
-If ViGEm's user index were wrong and named the GameSir's own slot, NEXUS would stop reading the GameSir (it fails safe: no loop, but no input). Whether ViGEm's index matches the XInput slot is checked by the stand-in test below and by GS15.
+### Why ViGEmBus's player slot can't be trusted on its own
+
+ViGEmBus's "user index" is not a slot number Windows hands out. ViGEmBus works it out from the player LED that Windows' Xbox driver last lit on the virtual controller (the `01 03 02..05` LED command, see `XusbPdo.cpp` in the ViGEmBus source), so it is right only where that driver lights LED *n* for slot *n*.
+
+On GitHub's Windows 11 ARM64 test machine (build 26200) it wasn't: with two virtual pads, the one in XInput slot 1 reported index 0, the slot of the pad beside it ([run 48715186308](https://github.com/ayyflame/nexus-controller/actions/runs/48715186308), attempt 2). Before this was fixed, NEXUS trusted the report over XInput, so on a PC behaving like that it would have stopped reading the GameSir, then reconnected it, over and over. Now a report that names a GameSir's slot is ignored. *Settings › Devices* marks that slot "virtual-controller report ignored here", and the Output Check says it can't tell which slot is NEXUS's, rather than comparing NEXUS's output against the GameSir.
+
+Not yet known: whether x64 Windows 11 PCs show the same mismatch. GitHub's x64 Windows machines are Windows Server, which has no Xbox 360 driver, so XInput can't see a virtual controller there at all. The record test (`vigem_player_index.rs`, below) prints both numbers for several plug orders on any machine it runs on. GS17 records it on your PC.
 
 ## Double input in games
 
@@ -124,16 +130,21 @@ Nothing in the shared engine assumes a PlayStation controller for the GameSir: i
 ## Tests
 
 - `cargo test -p nexus-xinput`: report encoding (every button, all trigger steps, axis extremes and round trip), d-pad, polling modes and scheduler, statistics, slot classification, exclusion, identity changes, errors, disconnect, keep-alive.
-- `cargo test -p nexus-engine xinput_tests`: a scripted GameSir through the whole engine into a recording virtual Xbox 360 controller: recognition, exact pass-through of every control and edge value, neutral frame on disconnect, reconnect without restart, never reading NEXUS's own virtual controller (identity and slot layers), a slot that becomes NEXUS's own while open, two GameSirs, macros, remapping, a DualSense beside a GameSir, statistics.
+- `cargo test -p nexus-engine xinput_tests`: a scripted GameSir through the whole engine into a recording virtual Xbox 360 controller: recognition, exact pass-through of every control and edge value, neutral frame on disconnect, reconnect without restart, never reading NEXUS's own virtual controller (identity and slot layers), a slot taken by NEXUS's own controller while open, a wrong ViGEmBus player index that names the GameSir's slot (one GameSir, two GameSirs, disconnect and reconnect, the Output Check), two GameSirs, macros, remapping, a DualSense beside a GameSir, statistics.
 - `cargo test -p nexus-engine hotpath_tests::xinput`: no heap allocation per poll and per report.
 - Frontend: `npm test` (`gamesir.test.ts`, `xinput.test.ts` and additions to existing tests).
-- **Stand-in on real Windows** (`crates/xinput/tests/vigem_stand_in.rs`, ignored): ViGEmBus creates a virtual Xbox 360 controller that reports vendor 3537, and NEXUS's real XInput backend reads it. It checks the undocumented identity call, exact values through the real `XInputGetState`, the polling rate, timer lateness, call cost and CPU per mode, that ViGEm's user index is the XInput slot, and that a slot marked as NEXUS's own is dropped. It runs in the manual *XInput loopback check* workflow on a throwaway GitHub Windows machine (it installs ViGEmBus there, never on your PC), or locally where ViGEmBus is already installed:
+- **Stand-in on real Windows** (`crates/xinput/tests/vigem_stand_in.rs`, ignored): ViGEmBus creates a virtual Xbox 360 controller that reports vendor 3537, and NEXUS's real XInput backend reads it. It checks the undocumented identity call, exact values through the real `XInputGetState`, the polling rate, timer lateness, call cost and CPU per mode, that an 045E:028E pad is never listed, and that ViGEmBus's player index never blocks the stand-in, whether it is right or names the stand-in's slot. It prints whether ViGEmBus's index matched the XInput slot but doesn't require it. It runs in the manual *XInput loopback check* workflow on a throwaway GitHub Windows machine (it installs ViGEmBus there, never on your PC), or locally where ViGEmBus is already installed:
 
   ```bash
   cargo test --release -p nexus-xinput --test vigem_stand_in -- --ignored --nocapture --test-threads=1
   ```
 
   It says nothing about the real controller's IDs, report rate or dongle.
+- **Player index record on real Windows** (`crates/xinput/tests/vigem_player_index.rs`, ignored, same workflow): up to four virtual pads with distinct USB IDs, plugged in different orders, one unplugged and plugged back in. For each pad it prints its XInput slot (found by identity, not plug order) and ViGEmBus's index at 0, 0.5 and 2 s (`PLAYER-INDEX` lines, with a summary), and checks that NEXUS lists the stand-in under every reported index:
+
+  ```bash
+  cargo test --release -p nexus-xinput --test vigem_player_index -- --ignored --nocapture --test-threads=1
+  ```
 
 ## When the controller arrives
 

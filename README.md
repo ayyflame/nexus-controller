@@ -171,7 +171,7 @@ Full details: [`docs/game-output.md`](docs/game-output.md).
 
 ## Known limitations
 
-- **GameSir G7 Pro 8K:** untested with the real controller (checks GS1–GS16 in [`tests/hardware-verification.md`](tests/hardware-verification.md)). It is read through XInput, so: no Bluetooth; back buttons, M, gyro and vibration aren't available; polling is limited by Windows timers (the achieved rate is shown, far below 8,000 Hz); games can read the GameSir directly as well as NEXUS's virtual controller (double input), and hiding it with HidHide hasn't been tested; NEXUS has no GameSir picture and shows it on the DualSense picture with Xbox button names.
+- **GameSir G7 Pro 8K:** untested with the real controller (checks GS1–GS17 in [`tests/hardware-verification.md`](tests/hardware-verification.md)). It is read through XInput, so: no Bluetooth; back buttons, M, gyro and vibration aren't available; polling is limited by Windows timers (the achieved rate is shown, far below 8,000 Hz); games can read the GameSir directly as well as NEXUS's virtual controller (double input), and hiding it with HidHide hasn't been tested; NEXUS has no GameSir picture and shows it on the DualSense picture with Xbox button names.
 - **USB only.** Bluetooth isn't supported, by design, for either controller. The Sony DualShock 4 USB Wireless Adaptor isn't supported either.
 - **DualShock 4:**
   - only Sony's two revisions (CUH-ZCT1, CUH-ZCT2) are recognised. Third-party "DS4-compatible" pads with other USB IDs aren't, and ones that use Sony's IDs are untested;

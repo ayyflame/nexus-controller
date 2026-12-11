@@ -56,20 +56,35 @@ jobs:
           (Get-CimInstance Win32_OperatingSystem) | Format-List Caption, Version, OSArchitecture
           Write-Host "xusb22.inf present: $(Test-Path C:\Windows\INF\xusb22.inf)"
           Write-Host "xusb22.sys present: $(Test-Path C:\Windows\System32\drivers\xusb22.sys)"
+          # Newer Windows runs inbox drivers straight from the driver store,
+          # so System32\drivers can lack the file while the driver is there.
+          Get-ChildItem C:\Windows\System32\DriverStore\FileRepository -Filter xusb22.sys -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "driver store: $($_.FullName)" }
+          Get-CimInstance Win32_SystemDriver -Filter "Name='xusb22'" | Format-List Name, State, PathName
 
       - name: Read the virtual controller back through XInput
         run: cargo test -p nexus-virtual-controller --locked --test xinput_loopback -- --ignored --nocapture
 
-      # Virtual DualShock 4 (same driver): appears once as 054C:05C4, is
-      # classified as virtual from the real PnP tree (so NEXUS never reads its
-      # own output), and every control reads back through Windows HID.
       # XInput *input* (GameSir G7 Pro 8K support) without the controller:
       # a virtual Xbox 360 controller with the GameSir's USB vendor ID stands
       # in for it. Checks the undocumented identity call, exact values, the
-      # polling rate this Windows achieves per mode, and that NEXUS never
-      # reads a slot it is told is its own.
+      # polling rate this Windows achieves per mode, that NEXUS never lists
+      # an 045E:028E pad (what its own virtual controller reports), and that
+      # ViGEmBus's player index, right or wrong, never blocks the stand-in.
       - name: Read a stand-in GameSir through NEXUS's XInput backend
+        if: success() || failure()
         run: cargo test --release -p nexus-xinput --locked --test vigem_stand_in -- --ignored --nocapture --test-threads=1
+
+      # Record only (PLAYER-INDEX lines): ViGEmBus's player index against the
+      # XInput slot of each of up to four virtual pads with distinct USB IDs,
+      # in several plug orders and across a reconnect. Asserts only that
+      # NEXUS keeps listing the GameSir stand-in under each reported index.
+      - name: Record ViGEmBus player index against the XInput slot
+        if: success() || failure()
+        run: cargo test --release -p nexus-xinput --locked --test vigem_player_index -- --ignored --nocapture --test-threads=1
+
+      # Virtual DualShock 4 (same driver): appears once as 054C:05C4, is
+      # classified as virtual from the real PnP tree (so NEXUS never reads its
+      # own output), and every control reads back through Windows HID.
 
       - name: Read the virtual DualShock 4 back through Windows HID
         if: success() || failure()
