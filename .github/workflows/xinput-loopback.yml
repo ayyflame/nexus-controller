@@ -191,6 +191,26 @@ jobs:
         if: success() || failure()
         run: cargo test --release -p nexus-xinput --locked --test vigem_player_index -- --ignored --nocapture --test-threads=1
 
+      # Observation only (reads Windows' event logs, changes nothing): when
+      # Windows configured, started or removed each device during this job,
+      # in UTC, to compare with the timestamps of the delivery checks above.
+      # Kernel-PnP/Configuration: 400 configured (driver installed), 410
+      # started, 420 deleted, 430 needs further installation. UserPnp 20001 /
+      # 20003: driver installation / service added.
+      - name: Device setup events during this job (UTC)
+        if: always()
+        shell: pwsh
+        run: |
+          $since = (Get-Date).AddHours(-3)
+          $pnp = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Kernel-PnP/Configuration'; StartTime = $since } -ErrorAction SilentlyContinue
+          $user = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-UserPnp'; StartTime = $since } -ErrorAction SilentlyContinue
+          Write-Host "Kernel-PnP/Configuration events: $(@($pnp).Count); UserPnp events: $(@($user).Count)"
+          @($pnp) + @($user) | Where-Object { $_ } | Sort-Object TimeCreated | ForEach-Object {
+            $props = $_.Properties | ForEach-Object { "$($_.Value)" }
+            $what = ($props | Select-Object -First 2) -join ' | '
+            Write-Host ("PNP {0} {1} {2} {3}" -f $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff'), $_.ProviderName.Replace('Microsoft-Windows-', ''), $_.Id, $what)
+          }
+
       # Reads the delivery log and the outcomes above; changes no result.
       # Each check is healthy (nothing lost), partial (some states lost) or a
       # total failure (none arrived).
@@ -244,7 +264,7 @@ jobs:
           START=$(cls start); BEFORE=$(cls before-stand-in); AFTER=$(cls after-stand-in)
           echo "fresh-pad checks: start $START; before stand-in $BEFORE; after stand-in $AFTER"
           if [ "$START" != "healthy" ]; then
-            echo "::error::ViGEmBus was not delivering at the start ($START; runner/driver delivery failure, no NEXUS code involved). Nothing else in the sequence was run."
+            echo "::error::ViGEmBus was not delivering reliably at the start ($START; runner/driver delivery failure, no NEXUS code involved). Nothing else in the sequence was run."
           elif [ "$BEFORE" != "healthy" ]; then
             echo "::error::Delivery was $BEFORE after the identity comparison, so the GameSir stand-in was not run."
           elif [ "$STANDIN" = "success" ] && [ "$AFTER" = "healthy" ]; then
