@@ -123,7 +123,7 @@ test("XInput (GameSir) slots and polling measurements are included, null when ab
   const d = device(256);
   d.xinputPolling = { slot: 0, pollsPerSecond: 1900 } as DeviceSnapshot["xinputPolling"];
   const s = status([d]);
-  s.xinput = { pollingMode: "automatic", slots: [{ slot: 0, status: { kind: "nexusVirtual" } }], virtualSlotMask: 1 };
+  s.xinput = { pollingMode: "automatic", slots: [{ slot: 0, status: { kind: "nexusVirtual" } }], virtualSlotMask: 1, indexConflictMask: 0 };
   const r = JSON.parse(diagnosticsReport(appInfo, s, [], [], [], "TestAgent/1.0", new Date(1_060_000)));
   assert.deepEqual(r.engine.xinput, s.xinput);
   assert.equal(r.connectedDevices[0].xinputPolling.pollsPerSecond, 1900);

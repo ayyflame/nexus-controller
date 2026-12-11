@@ -348,22 +348,20 @@ fn disconnect_ends_output_with_a_neutral_frame_and_reconnect_needs_no_restart() 
 
 #[test]
 fn nexus_never_reads_its_own_virtual_xbox_controller() {
-    // Windows puts NEXUS's virtual Xbox 360 controller in slot 1. ViGEmBus
-    // reports it as 045E:028E: it is never a GameSir.
+    // Windows puts NEXUS's virtual Xbox 360 controller in slot 1, and
+    // ViGEmBus reports slot 1. It identifies as 045E:028E: never a GameSir.
     let r = rig(gamesir_in(0), Some(1));
     wait_status(&r.engine, "connection", |s| gamesir(s).is_some());
     r.out
         .wait("virtual Xbox 360", |o| o.contains(&Out::Connect(1)));
+    r.api.plug(1, 0x045E, 0x028E);
     let s = wait_status(&r.engine, "virtual slot known", |s| {
         s.xinput.virtual_slot_mask == 0b0010
     });
     assert_eq!(s.devices.len(), 1);
 
-    // Identity layer: a Microsoft-identified pad in another slot.
+    // Identity layer: another Microsoft-identified pad in another slot.
     r.api.plug(3, 0x045E, 0x028E);
-    // Slot layer: even if Windows reported a GameSir identity for the
-    // virtual controller's own slot, NEXUS does not read it.
-    r.api.plug(1, VENDOR_ID_GAMESIR, PID);
     std::thread::sleep(Duration::from_millis(250));
     let s = wait_status(&r.engine, "slot overview", |s| {
         s.xinput.slots.len() == 4
@@ -371,6 +369,7 @@ fn nexus_never_reads_its_own_virtual_xbox_controller() {
             && matches!(s.xinput.slots[3].status, SlotUse::NotSupported { .. })
     });
     assert_eq!(s.devices.len(), 1, "only the physical GameSir: {s:#?}");
+    assert_eq!(s.xinput.index_conflict_mask, 0, "the report was right");
     assert_eq!(
         r.out
             .all()
@@ -383,14 +382,129 @@ fn nexus_never_reads_its_own_virtual_xbox_controller() {
 }
 
 #[test]
-fn a_slot_that_becomes_nexus_virtual_while_open_is_dropped() {
+fn a_slot_taken_by_nexus_virtual_controller_while_open_is_dropped_at_once() {
     let r = rig(gamesir_in(3), None);
     wait_status(&r.engine, "connection", |s| gamesir(s).is_some());
-    // As if Windows had just told NEXUS its virtual controller is in slot 3.
+    // The GameSir's slot is taken by an Xbox 360-identified pad and the
+    // engine is told its virtual controller is there.
+    r.api.plug(3, 0x045E, 0x028E);
     r.engine.shared.virtual_slots.set(0b1000);
     wait_status(&r.engine, "dropped", |s| gamesir(s).is_none());
     r.engine.shared.virtual_slots.set(0);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        gamesir(&r.engine.status()).is_none(),
+        "never read: {:?}",
+        r.engine.status().devices
+    );
+    // The GameSir comes back to that slot.
+    r.api.plug(3, VENDOR_ID_GAMESIR, PID);
     wait_status(&r.engine, "back", |s| gamesir(s).is_some());
+}
+
+/// Presses a sequence of buttons on `slot` and waits for each to reach the
+/// virtual controller.
+fn input_flows(r: &Rig, slot: u8) {
+    for buttons in [bits::A, bits::B, bits::X, bits::Y, 0] {
+        let pad = Gamepad {
+            buttons,
+            ..Default::default()
+        };
+        r.api.press(slot, pad);
+        r.out.wait_xbox("input", xusb(pad));
+        std::thread::sleep(Duration::from_millis(80));
+    }
+}
+
+#[test]
+fn a_wrong_player_index_never_blocks_the_gamesir() {
+    // Seen on Windows 11 ARM64: the virtual controller is in XInput slot 1
+    // but ViGEmBus reports player index 0, which is the GameSir's slot.
+    let r = rig(gamesir_in(0), Some(0));
+    wait_status(&r.engine, "connection", |s| gamesir(s).is_some());
+    r.out
+        .wait("virtual Xbox 360", |o| o.contains(&Out::Connect(1)));
+    r.api.plug(1, 0x045E, 0x028E);
+    pass_through(&r.engine);
+    wait_status(&r.engine, "wrong report published", |s| {
+        s.xinput.virtual_slot_mask == 0b0001
+    });
+    // Input keeps flowing for well past the 250 ms identity re-check.
+    input_flows(&r, 0);
+    let s = wait_status(&r.engine, "conflict shown", |s| {
+        s.xinput.index_conflict_mask == 0b0001
+            && s.xinput.slots.len() == 4
+            && matches!(s.xinput.slots[0].status, SlotUse::Used { .. })
+            && matches!(s.xinput.slots[1].status, SlotUse::NotSupported { .. })
+    });
+    assert!(gamesir(&s).is_some());
+    let connects = |o: &[Out]| o.iter().filter(|x| matches!(x, Out::Connect(_))).count();
+    assert_eq!(connects(&r.out.all()), 1, "never dropped and reconnected");
+    assert!(!r.out.all().iter().any(|o| matches!(o, Out::Disconnect(_))));
+    // The output check doesn't read the GameSir's slot as NEXUS's output.
+    assert_eq!(
+        crate::output_check::check_output(&s, |_| unreachable!("must not read slot 0")),
+        crate::output_check::OutputCheck::SlotConflict { slot: 0 }
+    );
+
+    // Unplugged and plugged back in under the same wrong report.
+    r.api.unplug(0);
+    wait_status(&r.engine, "disconnect", |s| gamesir(s).is_none());
+    r.out.wait("virtual controller removed", |o| {
+        o.contains(&Out::Disconnect(1))
+    });
+    r.api.plug(0, VENDOR_ID_GAMESIR, PID);
+    wait_status(&r.engine, "reconnect", |s| gamesir(s).is_some());
+    r.out.wait("new virtual controller", |o| connects(o) == 2);
+    wait_status(&r.engine, "wrong report again", |s| {
+        s.xinput.virtual_slot_mask == 0b0001
+    });
+    input_flows(&r, 0);
+    assert_eq!(connects(&r.out.all()), 2);
+}
+
+#[test]
+fn a_wrong_player_index_blocks_neither_of_two_gamesirs() {
+    // Two GameSirs (slots 0 and 2), each with a virtual controller that
+    // ViGEmBus reports as player 3, which is the second GameSir's slot.
+    let r = rig(
+        |api, _| {
+            api.add_usb(VENDOR_ID_GAMESIR, PID, "GameSir G7 Pro 8K");
+            api.plug(0, VENDOR_ID_GAMESIR, PID);
+            api.plug(2, VENDOR_ID_GAMESIR, PID);
+        },
+        Some(2),
+    );
+    wait_status(&r.engine, "both", |s| s.devices.len() == 2);
+    r.api.plug(1, 0x045E, 0x028E);
+    r.api.plug(3, 0x045E, 0x028E);
+    pass_through(&r.engine);
+    wait_status(&r.engine, "wrong report published", |s| {
+        s.xinput.virtual_slot_mask == 0b0100
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let s = r.engine.status();
+    let mut paths: Vec<_> = s.devices.iter().map(|d| d.device.id.0.clone()).collect();
+    paths.sort();
+    assert_eq!(paths, vec!["xinput:slot0", "xinput:slot2"]);
+    for slot in [0u8, 2] {
+        let pad = Gamepad {
+            buttons: bits::LEFT_SHOULDER,
+            thumb_lx: 1000 + i16::from(slot),
+            ..Default::default()
+        };
+        r.api.press(slot, pad);
+        let id = format!("xinput:slot{slot}");
+        wait_status(&r.engine, "input on each", |s| {
+            s.devices
+                .iter()
+                .any(|d| d.device.id.0 == id && d.input.is_some_and(|i| i.buttons.left_shoulder))
+        });
+    }
+    assert!(
+        !r.out.all().iter().any(|o| matches!(o, Out::Disconnect(_))),
+        "neither was dropped"
+    );
 }
 
 #[test]

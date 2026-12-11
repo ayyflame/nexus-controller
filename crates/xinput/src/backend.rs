@@ -56,15 +56,19 @@ impl XInputBackend {
         vendor_ids: &[u16],
         usb: &[UsbDevice],
     ) -> (SlotUse, Option<HidDeviceInfo>) {
-        if virtual_mask & (1 << slot) != 0 {
-            return (SlotUse::NexusVirtual, None);
-        }
+        let flagged = virtual_mask & (1 << slot) != 0;
         match self.api.state(slot) {
             Ok(_) => {}
             Err(ApiError::NotConnected) => return (SlotUse::Empty, None),
             Err(ApiError::Failed(code)) => return (SlotUse::Error { code }, None),
         }
-        let Some(id) = self.api.identity(slot) else {
+        let identity = self.api.identity(slot);
+        // The engine's report says this is NEXUS's own controller: believe
+        // it unless XInput identifies a GameSir here (exclusion layer 2).
+        if flagged && exclusion::flag_applies(identity.as_ref()) {
+            return (SlotUse::NexusVirtual, None);
+        }
+        let Some(id) = identity else {
             return (SlotUse::Unidentified, None);
         };
         if !is_supported(&id) || !vendor_ids.contains(&id.vendor_id) {
@@ -174,9 +178,8 @@ impl HidBackend for XInputBackend {
 
     fn open(&self, device: &HidDeviceInfo) -> Result<Box<dyn HidConnection>, HidError> {
         let slot = slot_of_path(&device.path).ok_or(HidError::NotFound)?;
-        if self.virtual_slots.contains(slot) {
-            return Err(HidError::NotFound);
-        }
+        // Only a slot XInput identifies as a supported controller is opened,
+        // whatever the engine's virtual-slot report says (exclusion layer 2).
         let identity = self.api.identity(slot).ok_or(HidError::NotFound)?;
         if !is_supported(&identity)
             || identity.vendor_id != device.vendor_id
@@ -302,23 +305,125 @@ mod tests {
         assert!(b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap().is_empty());
     }
 
+    fn paths(found: &[HidDeviceInfo]) -> Vec<&str> {
+        found.iter().map(|d| d.path.as_str()).collect()
+    }
+
+    /// What the backend makes of every slot under `mask`.
+    fn statuses(b: &XInputBackend, mask: u8) -> Vec<SlotUse> {
+        (0..SLOTS)
+            .map(|slot| b.inspect(slot, mask, &[VENDOR_ID_GAMESIR], &[]).0)
+            .collect()
+    }
+
     #[test]
-    fn nexus_own_virtual_slot_is_skipped_even_if_it_looked_supported() {
+    fn exclusion_layer_two_against_xinput_identity() {
+        // 1. Player index 0 in XInput slot 0 (the report is right): NEXUS's
+        //    virtual controller is skipped, the GameSir beside it is read.
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(0, 0x045E, 0x028E);
+        api.plug(1, VENDOR_ID_GAMESIR, PID_WIRED);
+        let b = backend(api.clone(), 0b0001);
+        let found = b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
+        assert_eq!(paths(&found), ["xinput:slot1"]);
+        assert_eq!(statuses(&b, 0b0001)[0], SlotUse::NexusVirtual);
+        assert!(b.open(&found[0]).is_ok());
+
+        // 2. Player index 0 for a virtual controller that Windows put in
+        //    XInput slot 1 (seen on Windows 11 ARM64): slot 0 is the
+        //    GameSir. It is still found and opened; the virtual controller
+        //    is still left alone by its identity.
         let api = Arc::new(ScriptedXInput::new());
         api.plug(0, VENDOR_ID_GAMESIR, PID_WIRED);
-        api.plug(1, VENDOR_ID_GAMESIR, PID_WIRED);
-        let b = backend(api, 0b0001);
+        api.plug(1, 0x045E, 0x028E);
+        let b = backend(api.clone(), 0b0001);
         let found = b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
-        assert_eq!(
-            found.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(),
-            ["xinput:slot1"]
-        );
-        let mut info = found[0].clone();
-        info.path = slot_path(0);
+        assert_eq!(paths(&found), ["xinput:slot0"]);
+        let st = statuses(&b, 0b0001);
+        assert!(matches!(st[0], SlotUse::Used { .. }), "{st:?}");
         assert!(
-            matches!(b.open(&info), Err(HidError::NotFound)),
-            "open refuses it too"
+            matches!(
+                st[1],
+                SlotUse::NotSupported {
+                    vendor_id: 0x045E,
+                    ..
+                }
+            ),
+            "{st:?}"
         );
+        assert!(
+            b.open(&found[0]).is_ok(),
+            "a wrong report never blocks a GameSir"
+        );
+
+        // 3. Several controllers, with a report naming each slot in turn:
+        //    both GameSirs are always found, the virtual pad never.
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(0, VENDOR_ID_GAMESIR, PID_WIRED);
+        api.plug(1, 0x045E, 0x028E);
+        api.plug(2, VENDOR_ID_GAMESIR, PID_RECEIVER);
+        api.plug(3, 0x045E, 0x028E); // another program's virtual pad
+        for mask in 0..16u8 {
+            let found = backend(api.clone(), mask)
+                .enumerate(&[VENDOR_ID_GAMESIR])
+                .unwrap();
+            assert_eq!(
+                paths(&found),
+                ["xinput:slot0", "xinput:slot2"],
+                "mask {mask:04b}"
+            );
+        }
+
+        // 4. No report at all (ViGEmBus gave no index): identity alone.
+        let found = backend(api.clone(), 0)
+            .enumerate(&[VENDOR_ID_GAMESIR])
+            .unwrap();
+        assert_eq!(paths(&found), ["xinput:slot0", "xinput:slot2"]);
+
+        // 5. A flagged slot whose identity Windows does not report is
+        //    skipped as NEXUS's own (fail safe), and never opened.
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(2, VENDOR_ID_GAMESIR, PID_WIRED);
+        api.set(2, |s| s.identity = None);
+        let b = backend(api.clone(), 0b0100);
+        assert!(b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap().is_empty());
+        assert_eq!(statuses(&b, 0b0100)[2], SlotUse::NexusVirtual);
+        let mut info = found[0].clone();
+        info.path = slot_path(2);
+        assert!(matches!(b.open(&info), Err(HidError::NotFound)));
+
+        // 6. Disconnect and reconnect of the GameSir under a wrong report:
+        //    gone while unplugged, found again when back.
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(0, VENDOR_ID_GAMESIR, PID_WIRED);
+        api.plug(1, 0x045E, 0x028E);
+        let b = backend(api.clone(), 0b0001);
+        api.unplug(0);
+        assert!(b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap().is_empty());
+        api.plug(0, VENDOR_ID_GAMESIR, PID_WIRED);
+        let found = b.enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
+        assert_eq!(paths(&found), ["xinput:slot0"]);
+        assert!(b.open(&found[0]).is_ok());
+    }
+
+    #[test]
+    fn the_flag_applies_to_every_identity_except_a_supported_one() {
+        let id = |vendor_id, product_id| SlotIdentity {
+            vendor_id,
+            product_id,
+            revision: 0x0100,
+        };
+        assert!(exclusion::flag_applies(None));
+        assert!(exclusion::flag_applies(Some(&id(0x045E, 0x028E))));
+        assert!(exclusion::flag_applies(Some(&id(0x045E, 0x0B12))));
+        assert!(!exclusion::flag_applies(Some(&id(
+            VENDOR_ID_GAMESIR,
+            PID_WIRED
+        ))));
+        assert!(!exclusion::flag_applies(Some(&id(
+            VENDOR_ID_GAMESIR,
+            0xFFFF
+        ))));
     }
 
     #[test]

@@ -176,8 +176,30 @@ pub struct XInputStatus {
     pub polling_mode: PollingMode,
     /// The four XInput slots as of the last scan (empty off Windows).
     pub slots: Vec<SlotOverview>,
-    /// Slots held by NEXUS's own virtual controllers (bit per slot).
+    /// Slots ViGEmBus reports for NEXUS's own virtual controllers (bit per
+    /// slot). ViGEmBus derives this from the player LED, so it can be wrong.
     pub virtual_slot_mask: u8,
+    /// Reported virtual slots where XInput identifies a GameSir instead
+    /// (bit per slot): the report is wrong there, and the GameSir is read.
+    pub index_conflict_mask: u8,
+}
+
+impl XInputStatus {
+    /// Whether ViGEmBus's report for slot `slot` is contradicted by XInput.
+    pub fn index_conflict(&self, slot: u8) -> bool {
+        slot < 4 && self.index_conflict_mask & (1 << slot) != 0
+    }
+}
+
+/// Reported virtual slots that the last XInput scan found a GameSir in.
+fn index_conflicts(virtual_mask: u8, slots: &[nexus_xinput::exclusion::SlotOverview]) -> u8 {
+    let used = nexus_xinput::exclusion::mask_of(
+        slots
+            .iter()
+            .filter(|s| matches!(s.status, nexus_xinput::exclusion::SlotUse::Used { .. }))
+            .map(|s| s.slot),
+    );
+    virtual_mask & used
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -785,10 +807,15 @@ impl Engine {
             drivers,
             stats,
             gyro_calibrating,
-            xinput: XInputStatus {
-                polling_mode: nexus_xinput::polling_mode(),
-                slots: nexus_xinput::exclusion::slot_overview(),
-                virtual_slot_mask: self.shared.virtual_slots.mask(),
+            xinput: {
+                let slots = nexus_xinput::exclusion::slot_overview();
+                let virtual_slot_mask = self.shared.virtual_slots.mask();
+                XInputStatus {
+                    polling_mode: nexus_xinput::polling_mode(),
+                    index_conflict_mask: index_conflicts(virtual_slot_mask, &slots),
+                    slots,
+                    virtual_slot_mask,
+                }
             },
         }
     }

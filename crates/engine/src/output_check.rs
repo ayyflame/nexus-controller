@@ -23,6 +23,11 @@ pub enum OutputCheck {
     SlotUnknown,
     /// XInput couldn't be read (e.g. not Windows).
     Unavailable { reason: String },
+    /// ViGEmBus named a player slot for the virtual controller, but XInput
+    /// identifies a GameSir in that slot: the report is wrong (it comes from
+    /// the player LED), so which slot is NEXUS's isn't known and nothing is
+    /// read.
+    SlotConflict { slot: u8 },
     /// Windows reports no controller in the virtual controller's slot.
     Missing { slot: u8 },
     /// Both sides read: `differences` is empty when they match exactly.
@@ -49,6 +54,10 @@ pub fn check_output(
     let Some(slot) = device.output.player_index else {
         return OutputCheck::SlotUnknown;
     };
+    if status.xinput.index_conflict(slot) {
+        // Reading that slot would compare NEXUS's output with the GameSir.
+        return OutputCheck::SlotConflict { slot };
+    }
     let sent = XInputPad::as_game_sees(&to_xusb(device.processed.as_ref().expect("checked above")));
     match read(slot as u32) {
         Err(reason) => OutputCheck::Unavailable { reason },

@@ -165,8 +165,10 @@ export interface XInputStatus {
   pollingMode: XInputPollingMode;
   /** The four XInput slots as of the last scan (empty off Windows). */
   slots: XInputSlotOverview[];
-  /** Slots held by NEXUS's own virtual controllers (bit per slot). */
+  /** Slots ViGEmBus reports for NEXUS's own virtual controllers (bit per slot). Derived from the player LED, so it can be wrong. */
   virtualSlotMask: number;
+  /** Reported virtual slots where XInput identifies a GameSir instead (bit per slot): the report is ignored there. */
+  indexConflictMask: number;
 }
 
 export interface EngineStatus {
@@ -220,6 +222,7 @@ export type OutputCheck =
   | { state: "noController" }
   | { state: "notXbox"; active: VirtualOutputKind | null }
   | { state: "slotUnknown" }
+  | { state: "slotConflict"; slot: number }
   | { state: "unavailable"; reason: string }
   | { state: "missing"; slot: number }
   | { state: "compared"; slot: number; sent: XInputPad; read: XInputPad; differences: string[] };

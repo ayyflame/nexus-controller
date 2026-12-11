@@ -26,6 +26,13 @@ export const GAMESIR_UNREADABLE =
   "Back buttons, M and other GameSir extras aren't visible through XInput, so NEXUS can't read or map them. Buttons you assign to " +
   "them on the controller itself work as the button they send.";
 
+/** Note for a slot where the virtual-controller report and XInput disagree. */
+export const INDEX_CONFLICT_NOTE =
+  "Windows' Xbox driver reported NEXUS's virtual controller in this slot, but XInput identifies your GameSir here. NEXUS ignores the report and keeps reading the GameSir.";
+
+/** Whether slot `slot` is in `mask` (one bit per slot). */
+export const inSlotMask = (mask: number, slot: number) => slot >= 0 && slot < 4 && (mask & (1 << slot)) !== 0;
+
 const hex4 = (n: number) => n.toString(16).toUpperCase().padStart(4, "0");
 
 /** One XInput slot (player 1–4) in words. */

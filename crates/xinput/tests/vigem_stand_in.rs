@@ -10,8 +10,15 @@
 //! - the polling rate, timer lateness, call cost and thread CPU this
 //!   Windows machine achieves in each polling mode (printed, not asserted
 //!   beyond sanity: they depend on the machine);
-//! - a slot listed as NEXUS's own virtual controller is never read, and a
-//!   standard Xbox 360 controller (045E:028E) is never listed.
+//! - a standard Xbox 360 controller (045E:028E, what NEXUS's own virtual
+//!   controller reports) is never listed, whatever slot ViGEmBus reports;
+//! - the GameSir stand-in is never blocked by ViGEmBus's player index,
+//!   whether that index is right or names the stand-in's slot (as it did on
+//!   Windows 11 ARM64): see `exclusion.rs`.
+//!
+//! Whether ViGEmBus's index matches the XInput slot is printed, not
+//! asserted: it is the player LED Windows' driver lit, not a slot Windows
+//! guarantees. `vigem_player_index.rs` records it in detail.
 //!
 //! What it does not show: anything about the real G7 Pro 8K (its USB IDs,
 //! its 8 kHz reports, its dongle). That needs the controller; see
@@ -27,6 +34,7 @@
 
 use nexus_controller_core::HidConnection;
 use nexus_xinput::api::Gamepad;
+use nexus_xinput::exclusion::{slot_overview, SlotUse};
 use nexus_xinput::report::{decode, REPORT_LEN};
 use nexus_xinput::{
     platform_backend, set_polling_mode, slot_of_path, PollingMode, VirtualSlots, VENDOR_ID_GAMESIR,
@@ -107,16 +115,36 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
         (VENDOR_ID_GAMESIR, STAND_IN_PID)
     );
     let slot = slot_of_path(&info.path).unwrap();
+    // Where XInput put the standard pad (the scan's slot overview), and what
+    // ViGEmBus says for each pad.
+    let standard_slot = slot_overview()
+        .into_iter()
+        .find(|s| {
+            matches!(
+                s.status,
+                SlotUse::NotSupported {
+                    vendor_id: 0x045E,
+                    product_id: 0x028E
+                }
+            )
+        })
+        .map(|s| s.slot);
+    let mut standard = standard;
+    let standard_index = standard.get_user_index().ok();
     let user_index = stand_in.get_user_index().ok();
     println!("stand-in slot {slot}, ViGEm user index {user_index:?}");
-    // NEXUS's exclusion relies on ViGEm's user index naming the XInput slot.
-    // Checked at the end, so the measurements below still run.
-    let index_agrees = user_index.map(|u| u as u8 == slot);
+    println!(
+        "PLAYER-INDEX standard pad: XInput slot {standard_slot:?}, ViGEm index {standard_index:?}; \
+         stand-in: XInput slot {slot}, ViGEm index {user_index:?}; agree: standard {:?}, stand-in {:?}",
+        standard_index.zip(standard_slot).map(|(i, s)| i as u8 == s),
+        user_index.map(|u| u as u8 == slot),
+    );
 
     // Every value arrives exactly.
     let mut conn = backend.open(&info).unwrap();
     let mut buf = [0u8; 64];
-    let mut read_until = |conn: &mut Box<dyn HidConnection>, want: Gamepad| {
+    let read_until = |conn: &mut Box<dyn HidConnection>, want: Gamepad| {
+        let mut buf = [0u8; 64];
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             let n = conn
@@ -184,18 +212,60 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
     }
     set_polling_mode(PollingMode::Automatic);
 
-    // The slot becomes "NEXUS's own": the open connection ends and the
-    // stand-in is no longer listed.
-    virtual_slots.set(1 << slot);
-    let err = loop {
-        match conn.read_report(&mut buf, Duration::from_millis(5)) {
-            Ok(_) => continue,
-            Err(e) => break e,
+    // ViGEmBus's player index never blocks the stand-in. The engine
+    // publishes the index of its own (045E:028E) pad as a virtual slot; try
+    // what this machine's ViGEmBus reports for the standard pad, then the
+    // stand-in's own slot (the wrong report seen on Windows 11 ARM64), then
+    // every slot. The connection opened above keeps reading every time, the
+    // stand-in stays listed, and the standard pad is never listed.
+    let mut masks = vec![];
+    if let Some(i) = standard_index.filter(|i| *i < 4) {
+        masks.push(("ViGEm's index for the standard pad", 1u8 << i));
+    }
+    masks.push(("the stand-in's own slot", 1 << slot));
+    masks.push(("every slot", 0x0F));
+    let mut n: i16 = 1;
+    for (what, mask) in masks {
+        virtual_slots.set(mask);
+        for _ in 0..3 {
+            n = n.wrapping_mul(7).wrapping_add(3);
+            let want = Gamepad {
+                buttons: 0x2000,
+                thumb_ry: n,
+                ..Default::default()
+            };
+            stand_in.update(&xgamepad(want)).unwrap();
+            read_until(&mut conn, want);
+            // Past the 250 ms periodic identity re-check as well.
+            std::thread::sleep(Duration::from_millis(150));
         }
-    };
-    println!("connection ended: {err}");
-    assert!(backend.enumerate(&[VENDOR_ID_GAMESIR]).unwrap().is_empty());
+        let listed = backend.enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
+        println!(
+            "virtual slots = {mask:04b} ({what}): listed {:?}",
+            listed.iter().map(|d| &d.path).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            listed.len(),
+            1,
+            "{what}: only the stand-in is listed: {listed:?}"
+        );
+        assert_eq!(listed[0].path, info.path, "{what}");
+        let overview = slot_overview();
+        if let Some(s) = standard_slot {
+            let st = &overview[s as usize].status;
+            assert!(
+                !matches!(st, SlotUse::Used { .. }),
+                "{what}: the standard pad is never read: {st:?}"
+            );
+        }
+        assert!(
+            matches!(overview[slot as usize].status, SlotUse::Used { .. }),
+            "{what}: {:?}",
+            overview[slot as usize]
+        );
+    }
     virtual_slots.set(0);
+    drop(conn);
 
     // Unplugging the stand-in ends a fresh connection as "disconnected".
     let mut conn = backend.open(&info).unwrap();
@@ -208,9 +278,4 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
     };
     println!("after unplug: {err}");
     drop(standard);
-    assert_eq!(
-        index_agrees,
-        Some(true),
-        "ViGEm's user index ({user_index:?}) is not the XInput slot ({slot})"
-    );
 }

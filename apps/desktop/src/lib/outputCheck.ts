@@ -38,6 +38,10 @@ export function describeCheck(c: OutputCheck): { tone: Tone; title: string; deta
         detail: "Turn on the virtual controller (Xbox 360) on the Virtual Controller page. Only the Xbox 360 controller can be read back through XInput." };
     case "slotUnknown":
       return { tone: "warn", title: "Waiting for Windows", detail: "The virtual controller exists but Windows hasn't reported its player slot yet." };
+    case "slotConflict":
+      return { tone: "warn", title: "Can't tell which player slot the virtual controller has",
+        detail: `Windows' Xbox driver reported player ${c.slot + 1} for it, but player ${c.slot + 1} is your GameSir, so NEXUS doesn't compare against it. ` +
+          "Your GameSir is still read normally. Check the virtual controller in a game or in Windows' Game Controllers settings instead." };
     case "unavailable":
       return { tone: "warn", title: "Can't read XInput", detail: c.reason };
     case "missing":

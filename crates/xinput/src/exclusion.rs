@@ -2,21 +2,39 @@
 //!
 //! The virtual controller NEXUS creates through ViGEmBus is an XInput
 //! controller too. Reading it back as input would feed every frame NEXUS
-//! sends straight back into NEXUS: a feedback loop. Three independent
-//! layers prevent that:
+//! sends straight back into NEXUS: a feedback loop. Three layers prevent
+//! that:
 //!
 //! 1. **Identity.** A slot is only used when XInput reports a supported
 //!    vendor's USB ID for it (GameSir, `0x3537`). ViGEmBus's virtual pad
 //!    reports Microsoft's Xbox 360 ID (`045E:028E`), as do real Xbox 360
 //!    pads, so such slots are never used. A slot whose identity Windows
-//!    does not report is never used either (fail safe).
-//! 2. **Known virtual slots.** The engine reports the XInput slot of every
-//!    virtual controller it has created ([`VirtualSlots`]); those slots
-//!    are skipped during scans, and a connection reading one stops at once.
+//!    does not report is never used either (fail safe). This layer alone
+//!    keeps NEXUS's own controller out.
+//! 2. **Reported virtual slots, checked against XInput.** The engine
+//!    passes on the slot ViGEmBus reports for each virtual controller it
+//!    created ([`VirtualSlots`]). A flagged slot is skipped, and a
+//!    connection reading one re-checks the slot's identity at once instead
+//!    of at the next periodic re-check, **unless XInput identifies a
+//!    supported controller there** ([`flag_applies`]): then the report is
+//!    wrong, and the controller is read as normal.
 //! 3. **Re-check while reading.** A connection re-reads its slot's identity
 //!    every [`crate::connection::IDENTITY_RECHECK`] and stops if another
 //!    device took the slot.
+//!
+//! Why layer 2 yields to layer 1: ViGEmBus's "user index" is not a slot
+//! number Windows hands out. ViGEmBus derives it from the player LED that
+//! Windows' Xbox driver last lit on the virtual pad (the `01 03 02..05` LED
+//! command; see `XusbPdo.cpp` in ViGEmBus), so it is only right where that
+//! driver lights LED *n* for slot *n*. On GitHub's Windows 11 ARM64 test
+//! machine it was not: a virtual pad in XInput slot 1 reported user index
+//! 0, the slot of the controller beside it. Trusting the report over XInput
+//! would have blocked that controller (a real GameSir, on a PC like that).
+//! NEXUS's own virtual controllers always report `045E:028E`, so a slot
+//! XInput identifies as a GameSir cannot be one of them.
 
+use crate::api::SlotIdentity;
+use crate::backend::is_supported;
 use serde::Serialize;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,6 +65,15 @@ impl VirtualSlots {
     }
 }
 
+/// Whether a slot flagged as one of NEXUS's own virtual controllers should
+/// be treated as one, given the identity XInput reports for it now: yes,
+/// unless XInput identifies a supported controller (GameSir) there, which
+/// NEXUS's virtual controllers (always `045E:028E`) never are. A slot with
+/// no reported identity counts as flagged (fail safe).
+pub fn flag_applies(identity: Option<&SlotIdentity>) -> bool {
+    !identity.is_some_and(is_supported)
+}
+
 /// Mask for a list of slots (values above 3 are ignored).
 pub fn mask_of(slots: impl IntoIterator<Item = u8>) -> u8 {
     slots
@@ -66,14 +93,17 @@ pub fn mask_of(slots: impl IntoIterator<Item = u8>) -> u8 {
 pub enum SlotUse {
     #[default]
     Empty,
-    /// One of NEXUS's own virtual controllers.
+    /// One of NEXUS's own virtual controllers: reported by the engine and
+    /// not identified by XInput as a supported controller.
     NexusVirtual,
     /// Connected, but Windows did not report its USB identity: not used.
     Unidentified,
     /// Another vendor's controller (including any Xbox 360-compatible
     /// virtual controller): not used.
     NotSupported { vendor_id: u16, product_id: u16 },
-    /// Read by NEXUS.
+    /// Read by NEXUS. If this slot is also in the engine's virtual-slot
+    /// report, that report is wrong here (see the module notes) and is
+    /// ignored; the engine shows it as an index conflict.
     Used {
         vendor_id: u16,
         product_id: u16,

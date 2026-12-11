@@ -42,3 +42,11 @@ test("nanosecond formatting for the stage timings", () => {
   assert.equal(formatNs(160_685_000), "160.7 ms");
   assert.equal(formatNs(Number.NaN), "—");
 });
+
+test("a contradicted player slot is a warning that says the GameSir is still read", () => {
+  const d = describeCheck({ state: "slotConflict", slot: 0 });
+  assert.equal(d.tone, "warn");
+  assert.match(d.detail, /player 1/);
+  assert.match(d.detail, /GameSir is still read/);
+  assert.notEqual(d.tone, "bad", "not reported as a broken output");
+});

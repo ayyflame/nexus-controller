@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Panel, Segmented } from "./controller/widgets";
 import { useEngine } from "../hooks/useEngine";
 import { engineApi, errorMessage } from "../lib/engine";
-import { POLLING_MODES, pollingRows, slotText } from "../lib/xinput";
+import { INDEX_CONFLICT_NOTE, POLLING_MODES, inSlotMask, pollingRows, slotText } from "../lib/xinput";
 import type { DeviceSnapshot, XInputPollingMode } from "../types/engine";
 
 export function XInputCard() {
@@ -41,18 +41,22 @@ export function XInputCard() {
           <div className="hid-list">
             {x.slots.map((s) => {
               const t = slotText(s.status);
+              const conflict = inSlotMask(x.indexConflictMask ?? 0, s.slot);
               return (
-                <div key={s.slot} className="kv-row">
+                <div key={s.slot} className="kv-row" data-tip={conflict ? INDEX_CONFLICT_NOTE : undefined}>
                   <span className="muted">Player {s.slot + 1}</span>
-                  <span className={`kv-value small${t.tone === "warn" ? " warn-text" : ""}`}>{t.text}</span>
+                  <span className={`kv-value small${t.tone === "warn" ? " warn-text" : ""}`}>
+                    {t.text}{conflict && <span className="warn-text"> · virtual-controller report ignored here</span>}
+                  </span>
                 </div>
               );
             })}
           </div>
         )}
       <p className="settings-note">
-        NEXUS never reads its own virtual Xbox 360 controller: it is told which player slot Windows gave it, and only GameSir
-        controllers (USB vendor 3537) are read at all.
+        NEXUS never reads its own virtual Xbox 360 controller: only GameSir controllers (USB vendor 3537) are read at all, and
+        NEXUS's virtual controller always identifies as an Xbox 360 controller. The player slot Windows' Xbox driver reports for
+        it is used as an extra check, but never to stop reading a GameSir.
       </p>
     </div>
   );

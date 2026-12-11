@@ -9,7 +9,7 @@
 //! treats a DualSense's continuous 250 Hz reports.
 
 use crate::api::{ApiError, BatteryInfo, Sample, SlotIdentity, XInputApi};
-use crate::exclusion::VirtualSlots;
+use crate::exclusion::{self, VirtualSlots};
 use crate::polling::{polling_mode, PollScheduler, PollingMode};
 use crate::report::{encode, FLAG_GUIDE_VALID, FLAG_REPEAT, REPORT_LEN};
 use crate::stats::{self, PollStats};
@@ -74,6 +74,10 @@ pub struct XInputConnection {
     counter: u8,
     errors_in_row: u32,
     identity_misses: u32,
+    /// The virtual-slot mask under which this slot was flagged and XInput
+    /// still identified the expected controller: the flag was wrong, so it
+    /// isn't checked again until the mask changes.
+    flag_overruled: Option<u8>,
     next_identity_check: Instant,
     next_battery: Instant,
     battery: Option<BatteryInfo>,
@@ -105,6 +109,7 @@ impl XInputConnection {
             counter: 0,
             errors_in_row: 0,
             identity_misses: 0,
+            flag_overruled: None,
             next_identity_check: now + IDENTITY_RECHECK,
             next_battery: now,
             battery: None,
@@ -150,9 +155,17 @@ impl XInputConnection {
 
     /// One poll. `Ok(Some(n))`: a report of `n` bytes is in `buf`.
     fn poll_once(&mut self, buf: &mut [u8]) -> Result<Option<usize>, HidError> {
-        if self.virtual_slots.contains(self.slot) {
-            // NEXUS's own virtual controller now owns this slot.
-            return Err(HidError::Disconnected);
+        let mask = self.virtual_slots.mask();
+        if mask & (1 << self.slot) != 0 && self.flag_overruled != Some(mask) {
+            // The engine reports one of NEXUS's virtual controllers in this
+            // slot. Check now rather than at the next periodic re-check: stop
+            // unless XInput still identifies the controller opened here, in
+            // which case the report is wrong (exclusion layer 2).
+            let identity = self.api.identity(self.slot);
+            if identity != Some(self.expected) || exclusion::flag_applies(identity.as_ref()) {
+                return Err(HidError::Disconnected);
+            }
+            self.flag_overruled = Some(mask);
         }
         let t0 = self.pacer.now();
         let result = self.api.state(self.slot);
@@ -602,12 +615,84 @@ mod tests {
     }
 
     #[test]
-    fn a_slot_marked_as_nexus_virtual_stops_the_connection_immediately() {
-        let (_api, _clock, mut c, slots) = setup_with_slots(3, PollingMode::Maximum);
+    fn a_slot_flagged_as_nexus_virtual_and_taken_by_another_device_stops_at_once() {
+        let (api, _clock, mut c, slots) = setup_with_slots(3, PollingMode::Maximum);
         read(&mut c, Duration::ZERO).unwrap();
+        // NEXUS's virtual controller took the slot between two polls, and
+        // the engine reports it there: stop now, not at the periodic
+        // identity re-check (the fake clock does not move).
+        api.plug(3, 0x045E, 0x028E);
         slots.set(0b1000);
         let r = read(&mut c, Duration::from_millis(1));
-        assert!(matches!(r, Err(HidError::Disconnected)));
+        assert!(matches!(r, Err(HidError::Disconnected)), "{r:?}");
+    }
+
+    #[test]
+    fn a_flagged_slot_whose_identity_is_not_reported_stops_at_once() {
+        let (api, _clock, mut c, slots) = setup_with_slots(3, PollingMode::Maximum);
+        read(&mut c, Duration::ZERO).unwrap();
+        api.set(3, |s| s.identity = None);
+        slots.set(0b1000);
+        let r = read(&mut c, Duration::from_millis(1));
+        assert!(matches!(r, Err(HidError::Disconnected)), "{r:?}");
+    }
+
+    #[test]
+    fn a_wrong_virtual_slot_report_never_stops_the_gamesir_in_that_slot() {
+        // ViGEmBus reported "player 1" (slot 0) for NEXUS's virtual
+        // controller, but slot 0 is this GameSir: XInput still identifies
+        // it, so it keeps being read.
+        let (api, clock, mut c, slots) = setup_with_slots(0, PollingMode::Maximum);
+        read(&mut c, Duration::ZERO).unwrap();
+        slots.set(0b0001);
+        for (i, buttons) in [bits::A, bits::B, bits::X, bits::Y].into_iter().enumerate() {
+            api.press(
+                0,
+                Gamepad {
+                    buttons,
+                    ..Default::default()
+                },
+            );
+            let d = read(&mut c, Duration::from_millis(5))
+                .unwrap_or_else(|e| panic!("read {i}: {e}"))
+                .expect("a report");
+            assert_eq!(d.sample.pad.buttons, buttons);
+            // Past the periodic identity re-check too.
+            clock.advance(IDENTITY_RECHECK);
+        }
+        // The report changes (another virtual controller appears): checked
+        // again, still the GameSir, still read.
+        slots.set(0b0011);
+        api.press(0, Gamepad::default());
+        assert!(read(&mut c, Duration::from_millis(5)).unwrap().is_some());
+        // The GameSir is unplugged: the connection ends as usual.
+        api.unplug(0);
+        assert!(matches!(
+            read(&mut c, Duration::from_millis(5)),
+            Err(HidError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn an_overruled_report_is_checked_again_when_it_changes() {
+        let (api, _clock, mut c, slots) = setup_with_slots(3, PollingMode::Maximum);
+        read(&mut c, Duration::ZERO).unwrap();
+        slots.set(0b1000);
+        api.press(
+            3,
+            Gamepad {
+                buttons: bits::A,
+                ..Default::default()
+            },
+        );
+        assert!(read(&mut c, Duration::from_millis(5)).unwrap().is_some());
+        // Another device takes the slot and the engine's report changes.
+        api.plug(3, 0x045E, 0x028E);
+        slots.set(0b1001);
+        assert!(matches!(
+            read(&mut c, Duration::from_millis(1)),
+            Err(HidError::Disconnected)
+        ));
     }
 
     #[test]

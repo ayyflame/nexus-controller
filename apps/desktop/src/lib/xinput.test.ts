@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { POLLING_MODES, pollingModeLabel, pollingRows, slotText } from "./xinput.ts";
+import { INDEX_CONFLICT_NOTE, POLLING_MODES, inSlotMask, pollingModeLabel, pollingRows, slotText } from "./xinput.ts";
 import type { XInputPollDiagnostics } from "../types/engine";
 
 const spread = (p50Us: number) => ({ meanUs: p50Us, p50Us, p99Us: p50Us * 2, maxUs: p50Us * 4 });
@@ -50,4 +50,14 @@ test("missing measurements are said, not guessed", () => {
   assert.equal(rows["USB identity"], undefined);
   assert.equal(rows["Unknown button bits"], "0x0800");
   assert.equal(rows["Polling mode"], "Standard");
+});
+
+test("slot masks: one bit per player slot, four slots", () => {
+  assert.equal(inSlotMask(0b0001, 0), true);
+  assert.equal(inSlotMask(0b0001, 1), false);
+  assert.equal(inSlotMask(0b1010, 1), true);
+  assert.equal(inSlotMask(0b1010, 3), true);
+  assert.equal(inSlotMask(0xff, 4), false);
+  assert.equal(inSlotMask(0xff, -1), false);
+  assert.match(INDEX_CONFLICT_NOTE, /keeps reading the GameSir/);
 });
