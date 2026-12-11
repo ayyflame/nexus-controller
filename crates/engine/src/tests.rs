@@ -9,9 +9,10 @@ use nexus_dualsense::synthetic::Payload;
 use nexus_dualsense::{PRODUCT_ID_DUALSENSE, VENDOR_ID_SONY};
 use nexus_virtual_controller::UnavailableBackend;
 
-const PATH: &str = r"\\?\hid#vid_054c&pid_0ce6&mi_03#test#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+pub(crate) const PATH: &str =
+    r"\\?\hid#vid_054c&pid_0ce6&mi_03#test#{4d1e55b2-f16f-11cf-88cb-001111000030}";
 
-fn usb_info() -> HidDeviceInfo {
+pub(crate) fn usb_info() -> HidDeviceInfo {
     HidDeviceInfo {
         path: PATH.into(),
         vendor_id: VENDOR_ID_SONY,
@@ -29,7 +30,7 @@ fn usb_info() -> HidDeviceInfo {
     }
 }
 
-fn config() -> EngineConfig {
+pub(crate) fn config() -> EngineConfig {
     EngineConfig {
         devices: DeviceManagerConfig {
             scan_interval: Duration::from_millis(10),
@@ -61,7 +62,11 @@ fn engine(backend: &MockHidBackend) -> Engine {
     )
 }
 
-fn wait_status(e: &Engine, what: &str, pred: impl Fn(&EngineStatus) -> bool) -> EngineStatus {
+pub(crate) fn wait_status(
+    e: &Engine,
+    what: &str,
+    pred: impl Fn(&EngineStatus) -> bool,
+) -> EngineStatus {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let s = e.status();
@@ -300,7 +305,7 @@ fn report(bits: &[(usize, u8)]) -> Vec<u8> {
     p.usb_report()
 }
 
-fn jump_macro(mode: PlaybackMode) -> Macro {
+pub(crate) fn jump_macro(mode: PlaybackMode) -> Macro {
     Macro {
         id: "jump".into(),
         name: "Jump".into(),

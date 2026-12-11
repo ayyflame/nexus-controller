@@ -500,3 +500,194 @@ fn the_virtual_report_is_sent_before_diagnostics_bookkeeping() {
         "bookkeeping still happens"
     );
 }
+
+// ---- GameSir (XInput) ------------------------------------------------------
+
+mod xinput {
+    use super::*;
+    use nexus_controller_core::HidConnection;
+    use nexus_xinput::api::scripted::ScriptedXInput;
+    use nexus_xinput::api::{Gamepad, SlotIdentity};
+    use nexus_xinput::connection::{Pacer, XInputConnection};
+    use nexus_xinput::report::{bits, XInputParser, REPORT_LEN};
+    use nexus_xinput::{PollingMode, VirtualSlots, VENDOR_ID_GAMESIR};
+
+    /// A clock that `wait` moves forward instantly, without allocating, so
+    /// thousands of polls take no real time.
+    struct StepPacer {
+        base: Instant,
+        offset_ns: Arc<AtomicU64>,
+    }
+
+    impl Pacer for StepPacer {
+        fn now(&self) -> Instant {
+            self.base + Duration::from_nanos(self.offset_ns.load(Ordering::Relaxed))
+        }
+        fn wait(&mut self, d: Duration) {
+            self.offset_ns
+                .fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
+        }
+    }
+
+    const IDENTITY: SlotIdentity = SlotIdentity {
+        vendor_id: VENDOR_ID_GAMESIR,
+        product_id: 0x1022,
+        revision: 0x0100,
+    };
+
+    /// A connection to slot 3 of a scripted XInput, in `mode`.
+    fn connection(mode: PollingMode) -> (Arc<ScriptedXInput>, XInputConnection, Arc<AtomicU64>) {
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(3, VENDOR_ID_GAMESIR, 0x1022);
+        let clock = Arc::new(AtomicU64::new(0));
+        let pacer = StepPacer {
+            base: Instant::now(),
+            offset_ns: clock.clone(),
+        };
+        let c = XInputConnection::new(
+            api.clone(),
+            3,
+            IDENTITY,
+            Box::new(pacer),
+            VirtualSlots::new(),
+        )
+        .with_mode(mode);
+        (api, c, clock)
+    }
+
+    fn device() -> ConnectedDevice {
+        ConnectedDevice {
+            id: DeviceId("xinput:slot3".into()),
+            model: ControllerModel::GameSirG7Pro8K,
+            connection: ConnectionType::Usb,
+            origin: DeviceOrigin::Physical,
+            vendor_id: VENDOR_ID_GAMESIR,
+            product_id: 0x1022,
+            product_name: None,
+            serial_number: None,
+            output_report_len: 0,
+        }
+    }
+
+    fn pad(i: u32) -> Gamepad {
+        Gamepad {
+            // R3 held throughout: the macro keeps playing.
+            buttons: bits::RIGHT_THUMB | if i.is_multiple_of(2) { bits::A } else { 0 },
+            left_trigger: (i % 256) as u8,
+            thumb_lx: (i as i16).wrapping_mul(97),
+            thumb_ry: -(i as i16 % 3000),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn xinput_polling_and_report_handling_make_no_heap_allocations() {
+        let (e, _, stamp) = super::handler();
+        let factory: OutputBackendFactory = {
+            let s = stamp.clone();
+            Arc::new(move || {
+                Box::new(TimestampPad {
+                    last_submit_ns: s.clone(),
+                    kind: VirtualOutputKind::Disabled,
+                })
+            })
+        };
+        let mut h = new_session_handler(&e.shared, &factory, &device());
+        let (api, mut c, clock) = connection(PollingMode::Maximum);
+        let mut parser = XInputParser;
+        let mut buf = [0u8; 64];
+        let mut step = |i: u32, h: &mut Box<dyn SessionHandler>, c: &mut XInputConnection| {
+            // The input changes on every 125 µs poll (8 kHz worst case), so
+            // statistics windows close (and publish) during the measurement.
+            clock.fetch_add(125_000, Ordering::Relaxed);
+            api.press(3, pad(i));
+            // Every poll: XInputGetState, change detection, statistics.
+            let n = c.read_report(&mut buf, Duration::from_millis(8)).unwrap();
+            assert_eq!(n, REPORT_LEN);
+            let parsed = parser.parse(&buf[..n]);
+            h.on_report(&buf[..n], parsed);
+        };
+        // Warm up: macro playing, statistics windows published once (the
+        // first publish of a slot inserts it in the registry).
+        for i in 0..6_000 {
+            step(i, &mut h, &mut c);
+        }
+        assert!(nexus_xinput::stats::diagnostics(3).is_some(), "published");
+        let before = stamp.load(Ordering::Acquire);
+        let ((), allocs) = count_allocs(|| {
+            // 1.25 s of polling: two statistics windows.
+            for i in 6_000..16_000 {
+                step(i, &mut h, &mut c);
+            }
+        });
+        assert!(stamp.load(Ordering::Acquire) > before, "output received");
+        assert_eq!(allocs, 0, "XInput poll → parse → handler must not allocate");
+    }
+
+    #[test]
+    fn unchanged_polls_make_no_heap_allocations() {
+        let (_api, mut c, _) = connection(PollingMode::Standard);
+        let mut buf = [0u8; 64];
+        for _ in 0..2_000 {
+            c.read_report(&mut buf, Duration::from_millis(8)).unwrap();
+        }
+        let ((), allocs) = count_allocs(|| {
+            for _ in 0..5_000 {
+                // Nothing changes: polls until the 4 ms keepalive report.
+                c.read_report(&mut buf, Duration::from_millis(8)).unwrap();
+            }
+        });
+        assert_eq!(allocs, 0);
+    }
+
+    /// `cargo test --release -p nexus-engine xinput_benchmark -- --ignored
+    /// --nocapture`. Measures NEXUS's own cost per poll with a scripted
+    /// XInput (no Windows call), so the numbers exclude XInputGetState.
+    #[test]
+    #[ignore]
+    fn xinput_benchmark() {
+        let (e, _, stamp) = super::handler();
+        let factory: OutputBackendFactory = {
+            let s = stamp.clone();
+            Arc::new(move || {
+                Box::new(TimestampPad {
+                    last_submit_ns: s.clone(),
+                    kind: VirtualOutputKind::Disabled,
+                })
+            })
+        };
+        let mut h = new_session_handler(&e.shared, &factory, &device());
+        let (api, mut c, _) = connection(PollingMode::Maximum);
+        let mut parser = XInputParser;
+        let mut buf = [0u8; 64];
+        let n = 200_000u32;
+        let (mut poll, mut parse, mut handle) = (
+            Vec::with_capacity(n as usize),
+            Vec::with_capacity(n as usize),
+            Vec::with_capacity(n as usize),
+        );
+        for i in 0..n {
+            api.press(3, pad(i));
+            let t0 = epoch().elapsed().as_nanos() as u64;
+            let len = c.read_report(&mut buf, Duration::from_millis(8)).unwrap();
+            let t1 = epoch().elapsed().as_nanos() as u64;
+            let parsed = parser.parse(&buf[..len]);
+            let t2 = epoch().elapsed().as_nanos() as u64;
+            h.on_report(&buf[..len], parsed);
+            let t3 = epoch().elapsed().as_nanos() as u64;
+            if i >= 2_000 {
+                poll.push(t1 - t0);
+                parse.push(t2 - t1);
+                handle.push(t3 - t2);
+            }
+        }
+        for (name, v) in [
+            ("XInput poll (scripted API)", poll),
+            ("XInput report parse", parse),
+            ("whole handler", handle),
+        ] {
+            let (p50, p99, p999, max) = pct(v);
+            println!("XINPUT {name:<28} p50 {p50:>6} ns  p99 {p99:>6} ns  p99.9 {p999:>7} ns  max {max:>8} ns");
+        }
+    }
+}

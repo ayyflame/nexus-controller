@@ -2316,6 +2316,7 @@ dependencies = [
  "nexus-telemetry",
  "nexus-test-alloc-counter",
  "nexus-virtual-controller",
+ "nexus-xinput",
  "serde",
 ]
 

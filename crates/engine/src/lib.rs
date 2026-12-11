@@ -18,7 +18,8 @@ use nexus_controller_core::{
     DeviceEvent, DeviceId, DeviceOrigin, DisconnectReason, ReportError, VirtualOutputKind,
 };
 use nexus_device_manager::{
-    platform_backend, DeviceManager, DeviceManagerConfig, HidBackend, ScannedDevice, SessionHandler,
+    platform_backend, CompositeBackend, DeviceManager, DeviceManagerConfig, HidBackend,
+    ScannedDevice, SessionHandler,
 };
 use nexus_dualsense::DualSenseDriver;
 use nexus_dualshock4::DualShock4Driver;
@@ -36,6 +37,9 @@ use nexus_virtual_controller::translate::OutputReport;
 use nexus_virtual_controller::{
     BackendStatus, OutputEvent, OutputStatus, VirtualControllerBackend, VirtualOutputManager,
 };
+use nexus_xinput::exclusion::SlotOverview;
+use nexus_xinput::stats::PollDiagnostics;
+use nexus_xinput::{GameSirXInputDriver, PollingMode, VirtualSlots};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,6 +78,12 @@ pub struct EngineConfig {
     /// on the first controller report this long after the sleep notice.
     /// See [`SLEEP_RESUME_FALLBACK`].
     pub sleep_resume_fallback: Duration,
+    /// Shared with the XInput backend: the engine records the XInput slot of
+    /// each virtual Xbox 360 controller it creates, and the backend never
+    /// reads those slots (no feedback loop). [`Engine::start_default`] wires
+    /// both ends; a custom backend passed to [`Engine::start`] should get a
+    /// clone of this set.
+    pub virtual_slots: VirtualSlots,
 }
 
 /// How long to wait for a wake-up notice before resuming virtual output on
@@ -103,6 +113,7 @@ impl Default for EngineConfig {
             silent_input_limit: SILENT_INPUT_LIMIT,
             sleep_notifications: true,
             sleep_resume_fallback: SLEEP_RESUME_FALLBACK,
+            virtual_slots: VirtualSlots::new(),
         }
     }
 }
@@ -150,6 +161,21 @@ pub struct DeviceSnapshot {
     pub parse_errors: u64,
     pub last_parse_error: Option<String>,
     pub output: OutputStatus,
+    /// XInput controllers only: measured polling (rate, call time, timer
+    /// lateness, thread CPU). Filled in when the status is read.
+    pub xinput_polling: Option<PollDiagnostics>,
+}
+
+/// XInput input (GameSir controllers): the chosen polling mode and what is
+/// in each XInput slot.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XInputStatus {
+    pub polling_mode: PollingMode,
+    /// The four XInput slots as of the last scan (empty off Windows).
+    pub slots: Vec<SlotOverview>,
+    /// Slots held by NEXUS's own virtual controllers (bit per slot).
+    pub virtual_slot_mask: u8,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -176,6 +202,7 @@ pub struct EngineStatus {
     pub stats: EngineStats,
     /// Gyro calibration in progress.
     pub gyro_calibrating: bool,
+    pub xinput: XInputStatus,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -400,6 +427,8 @@ struct Shared {
     sleep_started: Mutex<Option<Instant>>,
     /// [`EngineConfig::sleep_resume_fallback`].
     sleep_resume_fallback: Duration,
+    /// [`EngineConfig::virtual_slots`].
+    virtual_slots: VirtualSlots,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -418,6 +447,19 @@ impl Shared {
     fn log(&self, level: LogLevel, category: &str, message: impl Into<String>) {
         let entry = self.telemetry.log(level, category, message);
         self.broadcast(EngineEvent::Log(entry));
+    }
+
+    /// Publishes the XInput slots of this engine's virtual Xbox 360
+    /// controllers to the XInput backend. Called when a controller's output
+    /// status changes or a controller goes away, never per report.
+    fn refresh_virtual_slots(&self) {
+        let mask = nexus_xinput::exclusion::mask_of(
+            lock(&self.devices)
+                .values()
+                .filter(|d| d.output.active == Some(VirtualOutputKind::Xbox360))
+                .filter_map(|d| d.output.player_index),
+        );
+        self.virtual_slots.set(mask);
     }
 
     fn update_device(&self, id: &DeviceId, f: impl FnOnce(&mut DeviceSnapshot)) {
@@ -516,17 +558,38 @@ pub struct Engine {
 }
 
 /// Every physical controller family NEXUS reads. Each driver claims only its
-/// own product IDs, so a device is never identified by two drivers.
+/// own product IDs (the GameSir driver only XInput slots), so a device is
+/// never identified by two drivers.
 pub fn supported_drivers() -> Vec<Arc<dyn ControllerDriver>> {
-    vec![Arc::new(DualSenseDriver), Arc::new(DualShock4Driver)]
+    vec![
+        Arc::new(DualSenseDriver),
+        Arc::new(DualShock4Driver),
+        Arc::new(GameSirXInputDriver),
+    ]
+}
+
+/// The platform's controller input: Windows HID (PlayStation controllers)
+/// and XInput (GameSir controllers) as one backend. The XInput backend
+/// skips the slots in `virtual_slots`.
+pub fn platform_input_backend(virtual_slots: VirtualSlots) -> Arc<dyn HidBackend> {
+    let hid = platform_backend();
+    let xinput = nexus_xinput::platform_backend(virtual_slots);
+    let name = if xinput.is_available() {
+        "windows-hid + xinput"
+    } else {
+        hid.name()
+    };
+    // XInput first: it handles only its own `xinput:` paths.
+    Arc::new(CompositeBackend::new(name, vec![xinput, hid]))
 }
 
 impl Engine {
-    /// Starts the engine with the platform HID backend, the DualSense and
-    /// DualShock 4 drivers and the platform's virtual output driver.
+    /// Starts the engine with the platform's HID and XInput backends, the
+    /// DualSense, DualShock 4 and GameSir drivers and the platform's virtual
+    /// output driver.
     pub fn start_default(config: EngineConfig) -> Self {
         Self::start(
-            platform_backend(),
+            platform_input_backend(config.virtual_slots.clone()),
             supported_drivers(),
             Arc::new(nexus_virtual_controller::platform_backend),
             config,
@@ -579,6 +642,7 @@ impl Engine {
             sleeping: std::sync::atomic::AtomicBool::new(false),
             sleep_started: Mutex::new(None),
             sleep_resume_fallback: config.sleep_resume_fallback,
+            virtual_slots: config.virtual_slots.clone(),
         });
         drop(probe);
 
@@ -692,7 +756,12 @@ impl Engine {
         // Take each lock in its own statement: guards created inside a struct
         // literal live until the end of the whole expression.
         let macros = self.macro_status();
-        let devices = lock(&self.shared.devices).values().cloned().collect();
+        let mut devices: Vec<DeviceSnapshot> =
+            lock(&self.shared.devices).values().cloned().collect();
+        for d in &mut devices {
+            d.xinput_polling = nexus_xinput::slot_of_path(&d.device.id.0)
+                .and_then(nexus_xinput::stats::diagnostics);
+        }
         let enumeration_error = lock(&self.shared.enumeration_error).clone();
         let requested_output = *lock(&self.shared.requested_output);
         let drivers = *lock(&self.shared.drivers);
@@ -714,6 +783,25 @@ impl Engine {
             drivers,
             stats,
             gyro_calibrating,
+            xinput: XInputStatus {
+                polling_mode: nexus_xinput::polling_mode(),
+                slots: nexus_xinput::exclusion::slot_overview(),
+                virtual_slot_mask: self.shared.virtual_slots.mask(),
+            },
+        }
+    }
+
+    /// How often XInput controllers are polled. Applies to every XInput
+    /// controller within one poll, without reconnecting. Process-wide.
+    pub fn set_xinput_polling_mode(&self, mode: PollingMode) {
+        if nexus_xinput::polling_mode() != mode {
+            nexus_xinput::set_polling_mode(mode);
+            self.shared.log(
+                LogLevel::Info,
+                "device",
+                format!("XInput polling mode: {}", polling_mode_label(mode)),
+            );
+            self.shared.bump();
         }
     }
 
@@ -1202,6 +1290,15 @@ fn sync_enumeration_error(shared: &Shared, current: Option<&str>) {
     }
 }
 
+fn polling_mode_label(mode: PollingMode) -> &'static str {
+    match mode {
+        PollingMode::Automatic => "Automatic",
+        PollingMode::Standard => "Standard (1,000 Hz target)",
+        PollingMode::HighPerformance => "High Performance (2,000 Hz target)",
+        PollingMode::Maximum => "Maximum (8,000 Hz target)",
+    }
+}
+
 fn connection_label(c: ConnectionType) -> &'static str {
     match c {
         ConnectionType::Usb => "USB",
@@ -1246,6 +1343,7 @@ fn handle_device_event(shared: &Shared, event: DeviceEvent) {
         ),
         DeviceEvent::Disconnected { device_id, reason } => {
             let removed = lock(&shared.devices).remove(device_id);
+            shared.refresh_virtual_slots();
             shared.bump();
             let name = removed
                 .map(|s| s.device.model.display_name())
@@ -1546,8 +1644,12 @@ fn new_session_handler(
             parse_errors: 0,
             last_parse_error: None,
             output: output.status(),
+            xinput_polling: None,
         },
     );
+    // The virtual Xbox 360 controller just created has an XInput slot: the
+    // XInput backend must never read it as input.
+    shared.refresh_virtual_slots();
     shared.bump();
     Box::new(EngineSessionHandler {
         shared: shared.clone(),
@@ -1854,6 +1956,7 @@ impl EngineSessionHandler {
         }
         let status = self.output.status();
         self.shared.update_device(&self.id, |s| s.output = status);
+        self.shared.refresh_virtual_slots();
     }
 
     fn sync_output_mode(&mut self) {
@@ -1886,6 +1989,7 @@ impl EngineSessionHandler {
         );
         let status = self.output.status();
         self.shared.update_device(&self.id, |s| s.output = status);
+        self.shared.refresh_virtual_slots();
     }
 }
 
@@ -2127,3 +2231,6 @@ mod tests;
 
 #[cfg(test)]
 mod hotpath_tests;
+
+#[cfg(test)]
+mod xinput_tests;

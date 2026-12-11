@@ -18,10 +18,12 @@ nexus-input-processing.workspace = true
 nexus-virtual-controller.workspace = true
 nexus-telemetry.workspace = true
 nexus-macro-engine.workspace = true
+nexus-xinput.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
 nexus-device-manager = { workspace = true, features = ["test-support"] }
 nexus-dualsense = { workspace = true, features = ["test-support"] }
 nexus-dualshock4 = { workspace = true, features = ["test-support"] }
+nexus-xinput = { workspace = true, features = ["test-support"] }
 nexus-test-alloc-counter = { path = "../test-alloc-counter" }
