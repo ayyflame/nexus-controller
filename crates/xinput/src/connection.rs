@@ -25,6 +25,9 @@ pub const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(4);
 pub const IDENTITY_RECHECK: Duration = Duration::from_millis(250);
 /// Failed calls in a row (other than "not connected") that end the session.
 pub const ERROR_LIMIT: u32 = 8;
+/// Identity reads in a row that may fail (return nothing) before the
+/// connection ends. A *different* identity ends it at once.
+pub const IDENTITY_MISS_LIMIT: u32 = 3;
 /// How often the battery state is read (diagnostics only).
 pub const BATTERY_EVERY: Duration = Duration::from_secs(5);
 /// A wait never shorter than this, so a slow XInput call can never turn the
@@ -70,6 +73,7 @@ pub struct XInputConnection {
     last_delivered: Option<Instant>,
     counter: u8,
     errors_in_row: u32,
+    identity_misses: u32,
     next_identity_check: Instant,
     next_battery: Instant,
     battery: Option<BatteryInfo>,
@@ -100,6 +104,7 @@ impl XInputConnection {
             last_delivered: None,
             counter: 0,
             errors_in_row: 0,
+            identity_misses: 0,
             next_identity_check: now + IDENTITY_RECHECK,
             next_battery: now,
             battery: None,
@@ -170,11 +175,24 @@ impl XInputConnection {
         };
         self.errors_in_row = 0;
         if t1 >= self.next_identity_check {
-            self.next_identity_check = t1 + IDENTITY_RECHECK;
-            if self.api.identity(self.slot) != Some(self.expected) {
-                // Another device took the slot (or the identity vanished):
-                // never read something NEXUS did not identify.
-                return Err(HidError::Disconnected);
+            match self.api.identity(self.slot) {
+                Some(id) if id == self.expected => {
+                    self.identity_misses = 0;
+                    self.next_identity_check = t1 + IDENTITY_RECHECK;
+                }
+                // Another device took the slot: never read something NEXUS
+                // did not identify.
+                Some(_) => return Err(HidError::Disconnected),
+                // The (undocumented) identity call failed. Don't pass on a
+                // sample from an unconfirmed slot; ask again on the next
+                // poll, and give up after a few failures in a row.
+                None => {
+                    self.identity_misses += 1;
+                    if self.identity_misses >= IDENTITY_MISS_LIMIT {
+                        return Err(HidError::Disconnected);
+                    }
+                    return Ok(None);
+                }
             }
         }
         let (changed, advance) = match self.last {
@@ -217,7 +235,9 @@ impl HidConnection for XInputConnection {
             )));
         }
         let start = self.pacer.now();
-        let deadline = start + timeout;
+        let deadline = start
+            .checked_add(timeout)
+            .unwrap_or(start + Duration::from_secs(3600));
         loop {
             let polled_at = self.pacer.now();
             let got = self.poll_once(buf)?;
@@ -544,6 +564,41 @@ mod tests {
             read(&mut c, Duration::from_millis(1)),
             Err(HidError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn a_failed_identity_read_is_retried_and_its_sample_held_back() {
+        let (api, clock, mut c) = setup(2, PollingMode::Maximum);
+        read(&mut c, Duration::ZERO).unwrap();
+        let id = api.slots.lock().unwrap()[2].identity;
+        api.set(2, |s| s.identity = None);
+        api.press(
+            2,
+            Gamepad {
+                buttons: bits::B,
+                ..Default::default()
+            },
+        );
+        clock.advance(IDENTITY_RECHECK);
+        // One failed identity read: nothing passed on, still connected.
+        assert!(read(&mut c, Duration::ZERO).unwrap().is_none());
+        // The identity is back: the held-back change is delivered.
+        api.set(2, |s| s.identity = id);
+        let mut buf = [0u8; REPORT_LEN];
+        let n = c.read_report(&mut buf, Duration::from_millis(1)).unwrap();
+        assert_eq!(n, REPORT_LEN);
+        assert_eq!(decode(&buf).unwrap().sample.pad.buttons, bits::B);
+        // Failing again and again ends the connection.
+        api.set(2, |s| s.identity = None);
+        clock.advance(IDENTITY_RECHECK);
+        let mut ended = false;
+        for _ in 0..IDENTITY_MISS_LIMIT {
+            if matches!(read(&mut c, Duration::ZERO), Err(HidError::Disconnected)) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended);
     }
 
     #[test]

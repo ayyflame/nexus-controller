@@ -33,7 +33,7 @@ use windows_sys::Win32::Devices::Properties::{
     DEVPKEY_Device_BusReportedDeviceDesc, DEVPROPTYPE, DEVPROP_TYPE_STRING,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, FILETIME, HANDLE, HMODULE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    CloseHandle, FILETIME, HANDLE, HMODULE, INVALID_HANDLE_VALUE, WAIT_FAILED,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -419,7 +419,9 @@ impl Pacer for TimerPacer {
                 let cap = (d.as_millis() as u32).saturating_add(50);
                 // SAFETY: valid handle.
                 let r = unsafe { WaitForSingleObject(self.timer, cap) };
-                if r == WAIT_OBJECT_0 {
+                // Signalled, or the cap (longer than `d`) passed: waited
+                // enough either way. Only a failed wait falls back to sleep.
+                if r != WAIT_FAILED {
                     return;
                 }
             }

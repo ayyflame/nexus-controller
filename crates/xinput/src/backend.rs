@@ -76,10 +76,16 @@ impl XInputBackend {
                 None,
             );
         }
-        let node = usb
+        // XInput doesn't say which USB device a slot is. With one matching
+        // USB device it is that one; with several (two identical pads)
+        // NEXUS can't tell which, so it names none rather than guess.
+        let mut matching = usb
             .iter()
-            .find(|d| d.vendor_id == id.vendor_id && d.product_id == id.product_id);
-        let description = node.and_then(|d| d.description.clone());
+            .filter(|d| d.vendor_id == id.vendor_id && d.product_id == id.product_id);
+        let first = matching.next();
+        let node = first.filter(|_| matching.next().is_none());
+        let seen_on_usb = first.is_some();
+        let description = first.and_then(|d| d.description.clone());
         let info = HidDeviceInfo {
             path: slot_path(slot),
             vendor_id: id.vendor_id,
@@ -107,7 +113,7 @@ impl XInputBackend {
                 vendor_id: id.vendor_id,
                 product_id: id.product_id,
                 description,
-                physical: node.is_some(),
+                physical: seen_on_usb,
             },
             Some(info),
         )
@@ -133,6 +139,7 @@ impl HidBackend for XInputBackend {
     fn enumerate(&self, vendor_ids: &[u16]) -> Result<Vec<HidDeviceInfo>, HidError> {
         self.api.check().map_err(HidError::Unsupported)?;
         if !vendor_ids.contains(&VENDOR_ID_GAMESIR) {
+            *self.waiting_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return Ok(Vec::new());
         }
         let virtual_mask = self.virtual_slots.mask();
@@ -322,6 +329,25 @@ mod tests {
         let found = backend(api, 0).enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
         let paths: Vec<_> = found.iter().map(|d| d.path.clone()).collect();
         assert_eq!(paths, ["xinput:slot0", "xinput:slot3"]);
+    }
+
+    #[test]
+    fn two_identical_controllers_are_not_given_a_guessed_usb_device() {
+        let api = Arc::new(ScriptedXInput::new());
+        api.plug(0, VENDOR_ID_GAMESIR, PID_WIRED);
+        api.plug(1, VENDOR_ID_GAMESIR, PID_WIRED);
+        api.add_usb(VENDOR_ID_GAMESIR, PID_WIRED, "GameSir-G7 Pro 8K");
+        api.add_usb(VENDOR_ID_GAMESIR, PID_WIRED, "GameSir-G7 Pro 8K");
+        let found = backend(api, 0).enumerate(&[VENDOR_ID_GAMESIR]).unwrap();
+        assert_eq!(found.len(), 2);
+        for d in &found {
+            assert_eq!(
+                d.instance_id, None,
+                "XInput can't say which one: none named"
+            );
+            assert!(d.ancestor_instance_ids.is_empty());
+            assert_eq!(d.product.as_deref(), Some("GameSir-G7 Pro 8K"));
+        }
     }
 
     #[test]
