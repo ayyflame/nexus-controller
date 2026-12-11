@@ -1,9 +1,9 @@
 # NEXUS Controller Engine
 
-NEXUS is a Windows 11 app that remaps and fine-tunes a **Sony DualSense (PS5) or DualShock 4 (PS4) connected by USB** and sends the result to games as a **virtual Xbox 360 controller** (or, for games that support PlayStation controllers, a **virtual DualShock 4**).
+NEXUS is a Windows 11 app that remaps and fine-tunes a **Sony DualSense (PS5) or DualShock 4 (PS4) connected by USB**, or a **GameSir G7 Pro 8K** (read through XInput, wired or 2.4 GHz; untested with the real controller), and sends the result to games as a **virtual Xbox 360 controller** (or, for games that support PlayStation controllers, a **virtual DualShock 4**).
 
 ```
-DualSense or DualShock 4 (USB) → NEXUS: sticks, triggers, remapping, layers, macros → virtual Xbox 360 or DualShock 4 controller → Windows games
+DualSense or DualShock 4 (USB), or GameSir G7 Pro 8K (XInput) → NEXUS: sticks, triggers, remapping, layers, macros → virtual Xbox 360 or DualShock 4 controller → Windows games
 ```
 
 Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, with SQLite storage and Windows HID. NEXUS is a personal project for its owner and a few friends(Vibe Coded Slop).
@@ -26,6 +26,7 @@ Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, wi
 ### Controller
 - **Automatic USB detection.** Finds a USB DualSense or DualShock 4, shows which one it is, reconnects within about a second, ignores duplicate and virtual devices. No Bluetooth.
 - **Same features for both controllers.** Everything below works the same with a DualSense or a DualShock 4: each has its own report reader, and both feed the same mapping, macro and profile engine.
+- **GameSir G7 Pro 8K (XInput, new, not yet tested with the real controller).** Read through Windows' XInput, by cable or its 2.4 GHz dongle (not Bluetooth), and fed into the same mapping, macro, profile and output engine. Polling mode under *Settings › Devices* (Automatic, Standard, High Performance, Maximum), with the achieved polling rate, timer lateness and CPU measured on the *Performance* page. Windows timers usually wake at most about every 0.5 ms, so **NEXUS does not deliver the controller's 8,000 Hz end to end**. Back buttons and other extras aren't visible through XInput. Details: [`docs/gamesir-g7-pro-8k.md`](docs/gamesir-g7-pro-8k.md).
 - **Sticks** (*Sticks*): deadzones (radial or axial, outer, anti-deadzone), sensitivity, response curves (presets or custom), invert, circular or square output.
 - **Stick swap and stick to buttons** (*Sticks*): swap the left and right sticks (or send one stick to both, or neither), and press buttons by pushing a stick, e.g. the d-pad. Separate left/right and up/down thresholds, a release margin against flicker, 8 or 4 directions, and the stick's movement kept for the game or not. Per profile.
 - **Triggers** (*Triggers*): deadzone, range, curve and the point where the trigger counts as pressed.
@@ -113,6 +114,7 @@ NEXUS **never installs, bundles or silently configures drivers** and needs no ad
 | DualSense Edge | 054C:0DF2 | USB-C data cable | Read as a DualSense; back buttons and Fn buttons aren't decoded |
 | **DualShock 4** (PS4), first revision CUH-ZCT1 | 054C:05C4 | Micro-USB data cable | Light bar and vibration; no player lights or mute button |
 | **DualShock 4**, second revision CUH-ZCT2 | 054C:09CC | Micro-USB data cable | As above |
+| **GameSir G7 Pro 8K** (not yet tested with the real controller) | 3537:any (vendor only; the 8K's product IDs aren't published) | USB cable or the 2.4 GHz dongle, in XInput mode; not Bluetooth | Read through XInput: A/B/X/Y, D-pad, LB/RB, LT/RT, sticks, stick clicks, View, Menu, Home. No back buttons, gyro or vibration. Games can also see it directly: see [Known limitations](#known-limitations). [`docs/gamesir-g7-pro-8k.md`](docs/gamesir-g7-pro-8k.md) |
 
 **Connecting:** plug the controller into a USB port on the PC (a direct port is best), with a data cable. There's nothing to pair or switch on. The Dashboard, the sidebar and *Live Viewer* show **DualSense** or **DualShock 4** within about a second. *Settings › Device scan* shows the identified model and revision.
 
@@ -169,6 +171,7 @@ Full details: [`docs/game-output.md`](docs/game-output.md).
 
 ## Known limitations
 
+- **GameSir G7 Pro 8K:** untested with the real controller (checks GS1–GS16 in [`tests/hardware-verification.md`](tests/hardware-verification.md)). It is read through XInput, so: no Bluetooth; back buttons, M, gyro and vibration aren't available; polling is limited by Windows timers (the achieved rate is shown, far below 8,000 Hz); games can read the GameSir directly as well as NEXUS's virtual controller (double input), and hiding it with HidHide hasn't been tested; NEXUS has no GameSir picture and shows it on the DualSense picture with Xbox button names.
 - **USB only.** Bluetooth isn't supported, by design, for either controller. The Sony DualShock 4 USB Wireless Adaptor isn't supported either.
 - **DualShock 4:**
   - only Sony's two revisions (CUH-ZCT1, CUH-ZCT2) are recognised. Third-party "DS4-compatible" pads with other USB IDs aren't, and ones that use Sony's IDs are untested;
@@ -208,7 +211,7 @@ Your data lives in `%APPDATA%\com.nexus.controllerengine` (profiles, macros, set
 - **Using NEXUS:** [Installing](docs/install-windows.md) · [Game output](docs/game-output.md) · [Macro Studio](docs/macro-studio.md) · [3D controller view](docs/3d-controller.md) · [Live Viewer](docs/live-viewer.md) · [Performance](docs/performance.md) · [Driver call stalls](docs/driver-performance.md) · [Calibration](docs/calibration.md) · [HidHide setup](docs/hidhide-setup.md)
 - **Testing:** [Hardware test plan](tests/m4.5-test-plan.md) · [Hardware verification checklist](tests/hardware-verification.md) · [Update verification](docs/update-verification.md)
 - **Updates and releases:** [Release setup checklist](docs/release-setup-checklist.md) · [Updater setup](docs/updater-setup.md) · [Releasing](docs/releasing.md) · [Code signing](docs/code-signing.md) · [Code signing policy](CODE_SIGNING_POLICY.md) · [SignPath application](docs/signpath-application.md)
-- **Internals:** [Architecture](docs/architecture.md) · [DualSense report format](docs/dualsense-protocol.md) · [DualShock 4 report format](docs/dualshock4-protocol.md) · [Virtual output and drivers](docs/virtual-output.md) · [Virtual driver evaluation](docs/virtual-driver-evaluation.md) · [Latency audit](docs/latency-audit.md)
+- **Internals:** [Architecture](docs/architecture.md) · [GameSir G7 Pro 8K (XInput input)](docs/gamesir-g7-pro-8k.md) · [DualSense report format](docs/dualsense-protocol.md) · [DualShock 4 report format](docs/dualshock4-protocol.md) · [Virtual output and drivers](docs/virtual-output.md) · [Virtual driver evaluation](docs/virtual-driver-evaluation.md) · [Latency audit](docs/latency-audit.md)
 
 <details>
 <summary>Project history</summary>

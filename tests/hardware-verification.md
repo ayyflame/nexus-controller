@@ -420,6 +420,35 @@ Simulated-engine and unit tests cover the store, the switching rules and the pag
 | PM6 | Hold a button while a game switches the profile (e.g. hold R2 while alt-tabbing in) | No stuck or doubled input; the new profile's mapping applies from the next press | |
 | PM7 | Duplicate profile A, change the copy's mapping; switch between them | Each keeps its own settings; the original is unchanged | |
 
+## GameSir G7 Pro 8K (December 2026): needs Windows and the controller
+
+How it works, what each number means and the exact steps: [`docs/gamesir-g7-pro-8k.md`](../docs/gamesir-g7-pro-8k.md#when-the-controller-arrives). **Nothing in this section has been done with the real controller.** Note the connection (cable or 2.4 GHz dongle), the polling mode and the NEXUS commit with each result, and attach the diagnostics report.
+
+Status labels:
+- **Automated and passed:** covered by a test that ran and passed (scripted XInput, no controller). It shows NEXUS's own logic, not the controller.
+- **Automated and failed:** a test ran and failed. None at the moment.
+- **Requires physical hardware:** only the real G7 Pro 8K can answer it.
+- **Requires further investigation:** an automated check exists but hasn't run (it needs Windows with ViGEmBus), or the answer is unknown.
+
+| # | Check | Expected | Automated | Status | Result |
+|---|---|---|---|---|---|
+| GS1 | Wired detection: plug in by cable (XInput mode) | Dashboard and sidebar say **GameSir G7 Pro 8K** within about 2 s; *Settings › Devices* lists its slot as read | Scripted detection, `xinput_tests::a_gamesir_is_recognised_…` | Automated and passed (scripted); **Requires physical hardware** | |
+| GS2 | 2.4 GHz detection: dongle plugged in, controller on in 2.4 GHz mode | Same as GS1 | — | **Requires physical hardware** | |
+| GS3 | Identification: *Settings › Devices › GameSir controllers* line for its slot | Vendor **3537**; write down the product ID for cable **and** dongle. If the line says *Another controller …*, it isn't read: note the IDs | Identity layout through `XInputGetCapabilitiesEx`: stand-in test `vigem_stand_in` (not run yet) | **Requires physical hardware**; layout **Requires further investigation** | |
+| GS4 | Every button: *Live Viewer › Test* and *Live* | A, B, X, Y, D-pad (incl. diagonals), LB, RB, both stick clicks, View, Menu, Home each register once and release; back buttons/M aren't listed (not in XInput) | Every bit round-trips exactly, scripted end to end | Automated and passed (scripted); **Requires physical hardware** | |
+| GS5 | Sticks | Rest at (or within a few steps of) 0; reach ±1 at every edge; up is positive | Every edge value round-trips bit-exactly to the virtual Xbox 360 controller | Automated and passed (scripted); **Requires physical hardware** | |
+| GS6 | Triggers | 0 % released, 100 % fully pulled, smooth in between (256 steps) | All 256 steps, scripted | Automated and passed (scripted); **Requires physical hardware** | |
+| GS7 | Live Viewer | Model, connection, live input, Health; the note about the DualSense picture shows | Labels and control lists unit-tested | Automated and passed (unit); **Requires physical hardware** | |
+| GS8 | Virtual Xbox output: `joy.cpl` with Xbox 360 output on | Every GameSir control lights the matching Xbox control on NEXUS's virtual controller | Scripted GameSir → recording output backend; real ViGEmBus path: stand-in test (not run) | Automated and passed (scripted); **Requires physical hardware** | |
+| GS9 | Disconnect and reconnect: unplug while holding A and during a macro; plug back in; same with the dongle (turn the controller off) | The virtual controller goes neutral and is removed; after reconnecting nothing is held, no restart needed | `xinput_tests::disconnect_ends_output_with_a_neutral_frame_…` | Automated and passed (scripted); **Requires physical hardware** | |
+| GS10 | Macros: a macro triggered by R3, a remap A → B | Same behaviour as with a DualSense | `xinput_tests::a_macro_runs_from_a_gamesir_button`, `processing_runs_on_gamesir_input` | Automated and passed (scripted); **Requires physical hardware** | |
+| GS11 | Stability: 30 minutes of play, cable, then dongle | No disconnects, *Failed XInput calls* 0, no findings on *Performance* other than the double-input note | — | **Requires physical hardware** | |
+| GS12 | Actual polling frequency, each mode, stick moving continuously | Note *Measured polling rate*, *Time between polls*, *Input changes seen*, *XInput packet number*, *Polls that missed packets*. Expect well below 8,000/s | Stand-in test prints rates per mode (not run) | **Requires physical hardware**; Windows timer behaviour **Requires further investigation** | |
+| GS13 | Input-to-output latency | *Performance › Processing in NEXUS* median and 99th %; NEXUS can't measure controller or game latency | Per-report cost benchmarked without Windows (~0.75 µs median handler); allocation-free path tested | Automated and passed (NEXUS's part, scripted); **Requires physical hardware** | |
+| GS14 | CPU per mode: *Reader CPU* while moving the stick, then 5 s idle in Automatic | Note each; Automatic idle should be about Standard's | Stand-in test prints CPU per mode (not run) | **Requires physical hardware** | |
+| GS15 | Feedback-loop prevention: Xbox 360 output on | *Settings › Devices* shows NEXUS's own controller as *never read*; only one GameSir entry; no second virtual controller appears | Identity and slot layers, scripted (`nexus_never_reads_its_own_virtual_xbox_controller`, `a_slot_that_becomes_nexus_virtual_…`); ViGEm user index = XInput slot: stand-in test (not run) | Automated and passed (scripted); ViGEm slot agreement **Requires further investigation**; **Requires physical hardware** | |
+| GS16 | Double input: in a game, press A once with Xbox 360 output on | Note whether the game reacts twice / sees two controllers. **Don't change HidHide for this without reading the consequences first** (`docs/gamesir-g7-pro-8k.md#double-input-in-games`) | — | **Requires further investigation** | |
+
 ## Release gate
 
 No release (versioned or announced) until all of these are done on a real Windows 11 PC with a USB DualSense, and the results are recorded here with the date and NEXUS commit:
@@ -430,6 +459,7 @@ No release (versioned or announced) until all of these are done on a real Window
 4. **SM1, SM4, SM5** (stick swap, stick as d-pad, no flicker near the threshold), if those features are to be used.
 5. **WZ1–WZ3** (Warzone frame rate with NEXUS running).
 6. **D41–D48** if NEXUS is to be used with a DualShock 4.
-7. A Warzone session with the profile you'll actually play: inputs respond normally, nothing stays pressed after alt-tab, after closing NEXUS to the tray, or after quitting it. NEXUS does not try to avoid anti-cheat; if Warzone rejects virtual controllers or macros, stop using NEXUS there.
+7. **GS1–GS16** if NEXUS is to be used with a GameSir G7 Pro 8K.
+8. A Warzone session with the profile you'll actually play: inputs respond normally, nothing stays pressed after alt-tab, after closing NEXUS to the tray, or after quitting it. NEXUS does not try to avoid anti-cheat; if Warzone rejects virtual controllers or macros, stop using NEXUS there.
 
 Automated results (unit, simulated-engine and installer tests on GitHub's Windows machines) do not count towards this gate.

@@ -27,6 +27,8 @@ nexus-controller/
 │   ├── controller-core/          Hardware-neutral types and traits (no I/O, no unsafe)
 │   ├── dualsense/                DualSense identification, USB/BT report parsing, CRC-32
 │   ├── dualshock4/               DualShock 4 (PS4) identification and USB report parsing
+│   ├── xinput/                   XInput input (GameSir G7 Pro 8K): slot polling, identity,
+│   │                             virtual-slot exclusion, polling statistics (docs/gamesir-g7-pro-8k.md)
 │   ├── device-manager/           HID backend trait, Windows HID backend, connection tracker,
 │   │                             per-controller reader threads, mock backend (tests only)
 │   ├── input-processing/         InputProcessor trait + ordered pipeline (pass-through in M1)
@@ -132,7 +134,9 @@ See [`macro-studio.md`](macro-studio.md). Each controller's reader thread runs p
 
 Settings and macros reach the reader threads through generation counters. Changes apply on the next report, with no locks held on the hot path and no allocation per report. The time NEXUS adds per report is measured in a fixed 256-sample window.
 
-**Device discovery.** `CM_Register_Notification` on the HID interface class wakes the supervisor on every arrival or removal. A 5-second scan remains as a safety net.
+**Device discovery.** `CM_Register_Notification` on the HID interface class (and, optionally, the USB device class, for XInput controllers) wakes the supervisor on every arrival or removal. A 5-second scan remains as a safety net.
+
+**XInput input.** `Engine::start_default` reads through a `CompositeBackend` of the Windows HID backend and the XInput backend (`crates/xinput`). The XInput backend presents each GameSir XInput slot as a device (`xinput:slotN`) whose connection polls `XInputGetState(Ex)` on a timer and returns a 20-byte NEXUS report on every change (plus a 4 ms keep-alive), so the reader thread, processing, macros and output are the same as for HID controllers. The engine publishes the XInput slots of its own virtual Xbox 360 controllers to the backend, which never reads them. Details: [`gamesir-g7-pro-8k.md`](gamesir-g7-pro-8k.md).
 
 **Profiles (schema v3).**
 - Each profile owns its processing settings (`settings_json`) and virtual output choice.
