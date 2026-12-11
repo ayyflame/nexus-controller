@@ -183,47 +183,15 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
         read_until(&mut stand_in, &mut conn, want);
     }
 
-    // Polling in each mode, with the input changing as fast as this thread
-    // can update the stand-in between reads.
-    for mode in PollingMode::ALL {
-        set_polling_mode(mode);
-        let start = Instant::now();
-        let mut i: i16 = 0;
-        let mut reports = 0u64;
-        while start.elapsed() < Duration::from_millis(2_600) {
-            i = i.wrapping_add(97);
-            stand_in
-                .update(&xgamepad(Gamepad {
-                    thumb_lx: i,
-                    ..Default::default()
-                }))
-                .unwrap();
-            if conn
-                .read_report(&mut buf, Duration::from_millis(1))
-                .unwrap()
-                > 0
-            {
-                reports += 1;
-            }
-        }
-        let d = nexus_xinput::stats::diagnostics(slot).expect("statistics published");
-        println!(
-            "MODE {:<16} polls/s {:>7.0}  interval p50 {:>5} µs p99 {:>5} µs  late p50 {:>5} µs  call p50 {:>4} µs p99 {:>4} µs  changes/s {:>6.0}  packets/s {:>6.0}  cpu {:?}%  reports {}",
-            mode.as_str(), d.polls_per_second, d.poll_interval.p50_us, d.poll_interval.p99_us,
-            d.timer_late.p50_us, d.xinput_call.p50_us, d.xinput_call.p99_us,
-            d.changes_per_second, d.packet_advance_per_second, d.thread_cpu_percent, reports,
-        );
-        assert!(d.polls_per_second > 100.0, "{mode:?}: polling far too slow");
-        assert_eq!(d.call_errors, 0);
-    }
-    set_polling_mode(PollingMode::Automatic);
-
     // ViGEmBus's player index never blocks the stand-in. The engine
     // publishes the index of its own (045E:028E) pad as a virtual slot; try
     // what this machine's ViGEmBus reports for the standard pad, then the
     // stand-in's own slot (the wrong report seen on Windows 11 ARM64), then
     // every slot. The connection opened above keeps reading every time, the
-    // stand-in stays listed, and the standard pad is never listed.
+    // stand-in stays listed, and the standard pad is never listed. Checked
+    // before the polling measurements below: they read the stand-in thousands
+    // of times a second, after which ViGEmBus on the test machine has been
+    // seen to stop delivering updates for a while.
     let mut masks = vec![];
     if let Some(i) = standard_index.filter(|i| *i < 4) {
         masks.push(("ViGEm's index for the standard pad", 1u8 << i));
@@ -270,6 +238,42 @@ fn a_stand_in_gamesir_is_identified_read_exactly_and_polled() {
         );
     }
     virtual_slots.set(0);
+
+    // Polling in each mode, with the input changing as fast as this thread
+    // can update the stand-in between reads.
+    for mode in PollingMode::ALL {
+        set_polling_mode(mode);
+        let start = Instant::now();
+        let mut i: i16 = 0;
+        let mut reports = 0u64;
+        while start.elapsed() < Duration::from_millis(2_600) {
+            i = i.wrapping_add(97);
+            stand_in
+                .update(&xgamepad(Gamepad {
+                    thumb_lx: i,
+                    ..Default::default()
+                }))
+                .unwrap();
+            if conn
+                .read_report(&mut buf, Duration::from_millis(1))
+                .unwrap()
+                > 0
+            {
+                reports += 1;
+            }
+        }
+        let d = nexus_xinput::stats::diagnostics(slot).expect("statistics published");
+        println!(
+            "MODE {:<16} polls/s {:>7.0}  interval p50 {:>5} µs p99 {:>5} µs  late p50 {:>5} µs  call p50 {:>4} µs p99 {:>4} µs  changes/s {:>6.0}  packets/s {:>6.0}  cpu {:?}%  reports {}",
+            mode.as_str(), d.polls_per_second, d.poll_interval.p50_us, d.poll_interval.p99_us,
+            d.timer_late.p50_us, d.xinput_call.p50_us, d.xinput_call.p99_us,
+            d.changes_per_second, d.packet_advance_per_second, d.thread_cpu_percent, reports,
+        );
+        assert!(d.polls_per_second > 100.0, "{mode:?}: polling far too slow");
+        assert_eq!(d.call_errors, 0);
+    }
+    set_polling_mode(PollingMode::Automatic);
+
     drop(conn);
 
     // Unplugging the stand-in ends a fresh connection as "disconnected".
