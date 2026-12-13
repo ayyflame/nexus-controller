@@ -1,6 +1,6 @@
 # GameSir G7 Pro 8K (XInput input)
 
-Status (December 2026): **implemented and tested with simulated and stand-in controllers only. Not yet tested with a real GameSir G7 Pro 8K.** Every claim below about the real controller is marked as unverified until the checks in [`tests/hardware-verification.md`](../tests/hardware-verification.md#gamesir-g7-pro-8k-december-2026-needs-windows-and-the-controller) are done.
+Status (December 2026): **implemented and tested with simulated and stand-in controllers. First user report with a real G7 Pro 8K (13 December 2026, cable): detected as 3537:1034 and read, with NEXUS's virtual output on; double input remained (see below). Every other check, and the dongle, is still untested.** Every claim below about the real controller is marked as unverified until the checks in [`tests/hardware-verification.md`](../tests/hardware-verification.md#gamesir-g7-pro-8k-december-2026-needs-windows-and-the-controller) are done.
 
 ## What it does
 
@@ -34,7 +34,7 @@ NEXUS adds nothing XInput doesn't report. Unknown button bits that appear are co
 
 ## How it is found
 
-- **Only XInput slots that identify as a GameSir are read**: USB vendor ID **0x3537**, read per slot through the undocumented `XInputGetCapabilitiesEx` (xinput1_4 ordinal 108). The vendor ID comes from a public USB log of the older G7 Pro (3537:1022). **The 8K model's product ID and its dongle's IDs are not published and not assumed**: any 3537 product is accepted. Record the real IDs with check GS3.
+- **Only XInput slots that identify as a GameSir are read**: USB vendor ID **0x3537**, read per slot through the undocumented `XInputGetCapabilitiesEx` (xinput1_4 ordinal 108). The vendor ID comes from a public USB log of the older G7 Pro (3537:1022). **The 8K model's product ID and its dongle's IDs are not published and not assumed**: any 3537 product is accepted. First real report (13 December 2026, user-reported, cable): the G7 Pro 8K identifies as **3537:1034** by cable, and NEXUS read it. The dongle's ID is still unknown. Record IDs with check GS3.
 - A slot Windows can't identify, or any other vendor (including every standard Xbox 360 controller, 045E:028E), is **never read**.
 - **Wired and 2.4 GHz:** both connect through Windows' Xbox controller driver, so both should appear as an XInput slot (unverified; GS1, GS2). **Bluetooth** uses another mode in which XInput isn't available (per GameSir's FAQ); NEXUS doesn't support it.
 - **Connect and disconnect:** NEXUS listens for Windows USB device notifications and rescans every 250 ms for up to 5 s while a GameSir USB device exists without an XInput slot yet; otherwise it scans every second. Unplugging is noticed at the next poll (XInput reports "not connected"); the virtual controller goes neutral and is removed. Reconnecting needs no restart.
@@ -76,7 +76,7 @@ So there is no reliable way to know which 045E:028E *slot* is NEXUS's own, and N
 
 The GameSir is a normal Xbox controller to Windows, so **games can read it directly** as well as NEXUS's virtual controller: one press may count twice (once unprocessed, once processed), and NEXUS's virtual controller is usually player 2. *Performance* shows a finding about this.
 
-There is no setting inside NEXUS that hides the GameSir from games. HidHide hides devices from other programs, but whether it can hide an XInput controller from games while NEXUS still reads it through XInput **has not been tested**. Don't change HidHide for this without understanding the consequences: hiding the wrong device can leave NEXUS, or every game, without a controller. This is check GS16 and stays open until tested.
+There is no setting inside NEXUS that hides the GameSir from games. HidHide hides devices from other programs, but an XInput controller is two things to Windows: a HID device (what HidHide's list shows, and what `joy.cpl` and DirectInput games read) and an XInput interface (what most games, and NEXUS, read). HidHide's own [setup guide](https://docs.nefarius.at/projects/HidHide/Simple-Setup-Guide/) says Xbox/XInput controllers may stay visible even when ticked, a known limitation of its configuration client. The first real report agrees: by cable, the G7 Pro 8K stayed visible to games next to NEXUS's virtual controller with HidHide set up (13 December 2026, user-reported). Whether the XInput interface can be hidden from games while NEXUS still reads it through XInput **has not been tested**. Don't change HidHide for this without understanding the consequences: hiding the wrong device can leave NEXUS, or every game, without a controller. This is check GS16 and stays open until tested.
 
 ## Polling
 
