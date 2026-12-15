@@ -155,8 +155,12 @@ export function fitRadius(radius: number, aspect: number): number {
 
 // ---- Which model ---------------------------------------------------------
 
-/** The 3D models NEXUS has. A DualSense Edge is shown as a DualSense. */
-export type ViewModel = "dualSense" | "dualShock4";
+/**
+ * The 3D models NEXUS has. A DualSense Edge is shown as a DualSense; a
+ * controller read through XInput (the GameSir G7 Pro 8K) on the Xbox-layout
+ * model.
+ */
+export type ViewModel = "dualSense" | "dualShock4" | "xboxLayout";
 
 /**
  * Which 3D model to show. The state says which controller it came from (its
@@ -169,8 +173,8 @@ export function modelFor(format: ReportFormat | null | undefined, connected: Con
   if (format === "dualSenseUsb" || format === "dualSenseBluetooth" || format === "dualSenseBluetoothBasic") return "dualSense";
   if (connected === "dualShock4") return "dualShock4";
   if (connected === "dualSense" || connected === "dualSenseEdge") return "dualSense";
-  // NEXUS has no picture of a GameSir: it is shown on the DualSense picture,
-  // with Xbox names where the UI names buttons (see mappingView.ts).
-  if (format === "xInput" || connected === "gameSirG7Pro8K") return "dualSense";
+  // NEXUS has no picture of a GameSir itself: it is shown on the Xbox-layout
+  // picture, with Xbox names where the UI names buttons (see mappingView.ts).
+  if (format === "xInput" || connected === "gameSirG7Pro8K") return "xboxLayout";
   return last;
 }

@@ -10,7 +10,6 @@ import {
 import { BUTTONS, MODES, pressedButtons } from "../../lib/macros";
 import { engineApi, errorMessage } from "../../lib/engine";
 import { useShownModel } from "../../hooks/useShownModel";
-import { useConnectedModel } from "../../hooks/useEngine";
 import type { ViewModel } from "../../lib/controller3d";
 import type { ControllerState, Macro, MacroButton, ProcessingConfig, VirtualOutputKind } from "../../types/engine";
 
@@ -59,9 +58,8 @@ export function MappingView({ config, onEdit, input, output, macros, onMacrosCha
   const toggle = (b: MacroButton) => setSelected((cur) => (cur === b ? null : b));
   // Cards and names follow the controller shown (no Mute card, "Share" on a DualShock 4).
   const model = useShownModel(input);
-  // A GameSir (XInput) is shown on the DualSense picture with its own names.
-  const connected = useConnectedModel();
-  const xbox = input ? input.format === "xInput" : connected === "gameSirG7Pro8K";
+  // A GameSir (XInput) is shown on the Xbox-layout picture with its own names.
+  const xbox = model === "xboxLayout";
   const callouts = calloutsFor(model, xbox);
   // A control that isn't on the controller shown (Mute on a DualShock 4) can't stay selected.
   const shown = selected && ![...callouts.top, ...callouts.left, ...callouts.right, ...callouts.bottom].includes(selected) ? null : selected;

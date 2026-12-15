@@ -16,10 +16,9 @@ export const POLLING_MODES: Array<{ value: XInputPollingMode; label: string; tip
 export const pollingModeLabel = (m: XInputPollingMode): string =>
   POLLING_MODES.find((o) => o.value === m)?.label ?? m;
 
-/** NEXUS has no GameSir picture; this says how to read the one shown. */
+/** NEXUS has no picture of the GameSir itself; this says what the one shown is. */
 export const GAMESIR_PICTURE_NOTE =
-  "NEXUS has no GameSir picture, so the GameSir is shown on the DualSense picture: Cross is A, Circle B, Square X, Triangle Y, " +
-  "Create View, Options Menu and PS Home. The GameSir has no touchpad or Mute button.";
+  "NEXUS has no picture of the GameSir itself, so it is shown on a generic Xbox-layout controller with the same main buttons.";
 
 /** What XInput doesn't carry, so NEXUS can't read it on a GameSir. */
 export const GAMESIR_UNREADABLE =

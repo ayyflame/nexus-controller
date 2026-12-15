@@ -68,7 +68,8 @@ export function findIslands(pos: ArrayLike<number>, index: ArrayLike<number> | n
 export type Motion = "press" | "bumper" | "stick" | "trigger";
 
 export interface PartSpec {
-  material: string; centre: V3; tolerance: number; motion: Motion;
+  /** The glTF material(s) the control's pieces use (a control can be made of pieces in several materials). */
+  material: string | readonly string[]; centre: V3; tolerance: number; motion: Motion;
   /** Made of a clear cap (the outermost piece, 20 % opaque in the file) over a solid inner piece with the symbol. */
   clearCap?: boolean;
 }
@@ -111,7 +112,7 @@ const dist = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
  */
 export interface ModelSpec {
   /** Which controller it shows. */
-  model: "dualSense" | "dualShock4";
+  model: "dualSense" | "dualShock4" | "xboxLayout";
   /** Its controls. A control the controller doesn't have (Mute on a DualShock 4) is absent. */
   parts: Partial<Record<MacroButton, PartSpec>>;
   /**
@@ -124,6 +125,12 @@ export interface ModelSpec {
   stickPivotZ: (min: V3, max: V3) => number;
   /** The textures are painted for a white controller, so the Midnight Black finish applies. */
   finishes: boolean;
+  /**
+   * Materials drawn see-through, as the file sets them (glass caps that are
+   * a material of their own). Every other material is drawn opaque, apart
+   * from `clearCap` pieces.
+   */
+  seeThrough?: readonly string[];
 }
 
 /** The control an island of `parts` belongs to (closest within tolerance), or null for the shell and other fixed parts. */
@@ -132,7 +139,7 @@ export function classifyIn(parts: ModelSpec["parts"], material: string, island: 
   let best: MacroButton | null = null;
   let bestD = Infinity;
   for (const [b, spec] of Object.entries(parts) as Array<[MacroButton, PartSpec]>) {
-    if (spec.material !== material) continue;
+    if (typeof spec.material === "string" ? spec.material !== material : !spec.material.includes(material)) continue;
     const d = dist(c, spec.centre);
     if (d <= spec.tolerance && d < bestD) { best = b; bestD = d; }
   }

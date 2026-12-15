@@ -7,12 +7,14 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import modelUrl from "../../assets/models/dualsense.glb?url";
 import ds4ModelUrl from "../../assets/models/dualshock4.glb?url";
+import xboxModelUrl from "../../assets/models/xbox-layout.glb?url";
 import {
   CAMERA_TARGET, VIEWS, ZOOM, facesCamera, fitRadius, orbitBetween, orbitToOffset, visualFrom, visualKey,
   type Orbit, type ViewModel, type ViewName, type Visual3D,
 } from "../../lib/controller3d";
 import { DUALSENSE_SPEC, type ModelSpec } from "../../lib/dualsenseModel";
 import { DS4_MODEL_CREDIT, DUALSHOCK4_SPEC } from "../../lib/dualshock4Model";
+import { XBOX_LAYOUT_MODEL_CREDIT, XBOX_LAYOUT_SPEC } from "../../lib/xboxLayoutModel";
 import { useShownModel } from "../../hooks/useShownModel";
 import { describeState } from "../../lib/controllerView";
 import type { ButtonMark } from "../../lib/buttonMapping";
@@ -52,9 +54,11 @@ export const MODEL_CREDIT = {
 } as const;
 
 /** Each 3D model: its file, how it is read, and its credit. */
-const MODELS: Record<ViewModel, { url: string; spec: ModelSpec; credit: typeof MODEL_CREDIT | typeof DS4_MODEL_CREDIT }> = {
+type Credit = typeof MODEL_CREDIT | typeof DS4_MODEL_CREDIT | typeof XBOX_LAYOUT_MODEL_CREDIT;
+const MODELS: Record<ViewModel, { url: string; spec: ModelSpec; credit: Credit }> = {
   dualSense: { url: modelUrl, spec: DUALSENSE_SPEC, credit: MODEL_CREDIT },
   dualShock4: { url: ds4ModelUrl, spec: DUALSHOCK4_SPEC, credit: DS4_MODEL_CREDIT },
+  xboxLayout: { url: xboxModelUrl, spec: XBOX_LAYOUT_SPEC, credit: XBOX_LAYOUT_MODEL_CREDIT },
 };
 
 type Request = { kind: "view"; view: ViewName; n: number } | { kind: "zoom"; factor: number; n: number };
@@ -72,7 +76,8 @@ export default function Controller3D({ state, live, selected = null, onSelect, m
   const vis = visualFrom(state, live);
   const visKey = visualKey(vis);
   // Follows the controller: the DualShock 4 model for a DualShock 4, the
-  // DualSense model otherwise. Switching loads the other file once (cached).
+  // Xbox-layout model for a GameSir (XInput), the DualSense model otherwise.
+  // Switching loads the other file once (cached).
   const which = useShownModel(state);
   const shown = MODELS[which];
   // Same key → same object, so identical status updates do nothing.

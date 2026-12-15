@@ -38,9 +38,9 @@ Built with Tauri 2, React and TypeScript for the UI, and Rust for the engine, wi
 - **Lighting and vibration** for the controller itself (*Lighting & Haptics*). A DualShock 4 has a light bar and vibration but no player lights.
 
 ### Interactive 3D controller
-- Your controller as a 3D model that follows the real controller (a DualSense model or a DualShock 4 model, whichever is connected): buttons light up, sticks tilt, L2/R2 swing with their pressure, touches appear on the touchpad.
-- Drag to rotate, scroll to zoom, Front/Rear/Top views. DualSense colour: Midnight Black, White or your own body and lettering colours (*Settings › General › Controller appearance*, this PC only). The DualShock 4 model keeps its own colours.
-- Shown on the Dashboard, *Mapping*, the Live Viewer and Macro Studio, always as the 3D model of whichever controller is connected, DualSense or DualShock 4.
+- Your controller as a 3D model that follows the real controller (a DualSense model, a DualShock 4 model, or a generic Xbox-layout model for a GameSir, whichever is connected): buttons light up, sticks tilt, L2/R2 swing with their pressure, touches appear on the touchpad.
+- Drag to rotate, scroll to zoom, Front/Rear/Top views. DualSense colour: Midnight Black, White or your own body and lettering colours (*Settings › General › Controller appearance*, this PC only). The DualShock 4 and Xbox-layout models keep their own colours.
+- Shown on the Dashboard, *Mapping*, the Live Viewer and Macro Studio, always as the 3D model of whichever controller is connected: DualSense, DualShock 4 or (for a GameSir) Xbox layout.
 
 ### Macro Studio
 - A **Macro Library** page (search, sort, pinned macros, each one's button and the profiles it is on in) and a separate **editor page** per macro (duplicate, export one macro, delete with confirmation). Back and Forward move between them.
@@ -171,7 +171,7 @@ Full details: [`docs/game-output.md`](docs/game-output.md).
 
 ## Known limitations
 
-- **GameSir G7 Pro 8K:** untested with the real controller (checks GS1–GS17 in [`tests/hardware-verification.md`](tests/hardware-verification.md)). It is read through XInput, so: no Bluetooth; back buttons, M, gyro and vibration aren't available; polling is limited by Windows timers (the achieved rate is shown, far below 8,000 Hz); games can read the GameSir directly as well as NEXUS's virtual controller (double input), and hiding it with HidHide hasn't been tested; NEXUS has no GameSir picture and shows it on the DualSense picture with Xbox button names.
+- **GameSir G7 Pro 8K:** untested with the real controller (checks GS1–GS17 in [`tests/hardware-verification.md`](tests/hardware-verification.md)). It is read through XInput, so: no Bluetooth; back buttons, M, gyro and vibration aren't available; polling is limited by Windows timers (the achieved rate is shown, far below 8,000 Hz); games can read the GameSir directly as well as NEXUS's virtual controller (double input), and hiding it with HidHide hasn't been tested; NEXUS has no picture of the GameSir itself and shows it on a generic Xbox-layout 3D model with Xbox button names.
 - **USB only.** Bluetooth isn't supported, by design, for either controller. The Sony DualShock 4 USB Wireless Adaptor isn't supported either.
 - **DualShock 4:**
   - only Sony's two revisions (CUH-ZCT1, CUH-ZCT2) are recognised. Third-party "DS4-compatible" pads with other USB IDs aren't, and ones that use Sony's IDs are untested;
@@ -268,7 +268,8 @@ cd apps\desktop; npm run typecheck; npm test; npm run build
 
 - 3D controller model: **"Playstation 5 Dualsense" by [AHarmlessPotato](https://sketchfab.com/AHarmlessPotato)** ([source](https://sketchfab.com/3d-models/playstation-5-dualsense-878c1f882808477ab81c2fe86d5a3936)), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). NEXUS splits it into separate controls and recolours it at run time.
 - DualShock 4 3D model: **"DualShock 4 PlayStation Controller" by [shaielwolf](https://sketchfab.com/shaielwolf) ([source](https://sketchfab.com/3d-models/dualshock-4-playstation-controller-e3c2f0dc16524fc19cdde45bad1de1a9))**, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). NEXUS splits it into separate controls at run time.
-- NEXUS is not affiliated with Sony.
+- Xbox-layout 3D model (shown for a GameSir): based on **"Xbox Elite Controller" by [Rusfort](https://sketchfab.com/Rusfort) ([source](https://sketchfab.com/3d-models/xbox-elite-controller-32aad0ff25f7446b8afe649ea3cc9e43))**, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed by NEXUS: Xbox logo and wordmark removed, levelled and scaled, D-pad split into four arms and recoloured, textures reduced (`scripts/prepare-xbox-layout-model.py`).
+- NEXUS is not affiliated with Sony, Microsoft or GameSir.
 
 ## License
 

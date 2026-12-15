@@ -39,14 +39,14 @@ test("guided test: every step can pass on a GameSir (no touchpad or mute step)",
   assert.equal(stepsFor("dualSense").length, 10, "DualSense unchanged");
 });
 
-test("mapping cards: Xbox names, no touchpad or mute card; the picture is the DualSense one", () => {
-  const c = calloutsFor("dualSense", true);
+test("mapping cards: Xbox names, no touchpad or mute card; the picture is the Xbox-layout one", () => {
+  const c = calloutsFor("xboxLayout", true);
   assert.ok(!c.top.includes("touchpad") && !c.bottom.includes("mute"));
   assert.deepEqual(c.bottom, ["home"]);
-  assert.equal(shortName("south", "dualSense", true), "A");
-  assert.equal(shortName("select", "dualSense", true), "View");
+  assert.equal(shortName("south", "xboxLayout", true), "A");
+  assert.equal(shortName("select", "xboxLayout", true), "View");
   assert.equal(shortName("south", "dualSense"), "Cross", "PlayStation names unchanged");
   assert.equal(calloutsFor("dualSense"), CALLOUTS);
-  assert.equal(modelFor("xInput", null, "dualShock4"), "dualSense");
-  assert.equal(modelFor(null, "gameSirG7Pro8K", "dualShock4"), "dualSense");
+  assert.equal(modelFor("xInput", null, "dualShock4"), "xboxLayout");
+  assert.equal(modelFor(null, "gameSirG7Pro8K", "dualShock4"), "xboxLayout");
 });

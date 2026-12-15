@@ -88,7 +88,7 @@ function ButtonsTab({ config, onChange, output, initialControl }: {
         <div className="map-toolbar-info">
           <span className="map-pill" title={device ? "The connected controller" : "No controller connected: showing the last one used"}>
             <Icon name="controller" size={15} />
-            {device ? `${modelLabel[device.device.model]} · ${connectionLabel[device.device.connection]}` : `${shownModel === "dualShock4" ? "DualShock 4" : "DualSense"} (not connected)`}
+            {device ? `${modelLabel[device.device.model]} · ${connectionLabel[device.device.connection]}` : `${shownModel === "dualShock4" ? "DualShock 4" : shownModel === "xboxLayout" ? "Xbox-layout controller" : "DualSense"} (not connected)`}
           </span>
           <button type="button" className="map-pill map-pill-link" onClick={openOutput} title="Change on the Virtual Controller page">
             Games see: {output === "disabled" ? "nothing (output off)" : outputLabel[output]}

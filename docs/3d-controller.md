@@ -48,7 +48,7 @@ It has no Mute button, so nothing lights for it, and the White / Midnight Black 
 ## Performance
 
 - **Rendering:** it draws a frame only when something visible changes (input, camera, size). With the controller still and the view untouched, it draws nothing.
-- **Loading:** the 3D code (~270 kB gzipped) and the model (~5.9 MB DualSense, ~7.1 MB DualShock 4, loaded from the app itself, no network) load only when a 3D view first needs them. The DualShock 4 file isn't loaded unless a DualShock 4 is used.
+- **Loading:** the 3D code (~270 kB gzipped) and the model (~5.9 MB DualSense, ~7.1 MB DualShock 4, ~5.6 MB Xbox layout, loaded from the app itself, no network) load only when a 3D view first needs them. The DualShock 4 and Xbox-layout files aren't loaded unless that kind of controller is used.
 - **In the background:** while another program (a game) has the focus, the model doesn't redraw for input; it catches up when NEXUS is focused again. Measured with the DualShock 4 model in headless Chromium: no 3D frames while unfocused with input streaming, a redraw within 1.5 s of focus.
 - **No 2D picture:** the 3D model is the only controller picture, including the small previews (Sent to the game, Macro Studio). If the PC can't draw WebGL, a note says so and lists what is pressed in words; the rest of each page works (Mapping's cards still select and edit controls).
 
@@ -73,7 +73,21 @@ Each control then moves as itself, as on the DualSense. A test (`dualshock4Model
 - all 18 controls are found, each exactly one piece, at the expected place;
 - the shell, headphone jack, screws, USB port and the thin strips behind the bumpers stay fixed.
 
-Both models include the controllers' own markings (the PS button and the SONY lettering on the top edge); NEXUS is not affiliated with Sony.
+`apps/desktop/src/assets/models/xbox-layout.glb`: based on **"Xbox Elite Controller" by [Rusfort](https://sketchfab.com/Rusfort)** ([source](https://sketchfab.com/3d-models/xbox-elite-controller-32aad0ff25f7446b8afe649ea3cc9e43)), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). NEXUS has no picture of the GameSir G7 Pro 8K itself, so a GameSir (or any controller read through XInput) is shown on this generic Xbox-layout model, with Xbox button names on the Mapping cards.
+
+**This file is changed** from the download, by `scripts/prepare-xbox-layout-model.py` (run it on the unzipped Sketchfab glTF download to rebuild it):
+- the Xbox logo on the Home button (it was in the glow texture, which is dropped) and the XBOX wordmark on the top edge (painted over in the colour texture) are removed;
+- the model is levelled (its face was tilted back 22°), centred and scaled to 2 units wide, with node transforms baked in, so NEXUS reads it as is (`normalise: null`);
+- the D-pad, one disc in the file, is cut along its diagonals into four arms, with a plain dark-metal material (the file shows a UV test grid there);
+- the face-button glass is plain see-through (the file's transmission is removed);
+- textures are reduced from 4096 to 2048 pixels, as JPEG.
+
+**How its parts are found** (`apps/desktop/src/lib/xboxLayoutModel.ts`): as for the DualShock 4, by where each piece is. A face button is three pieces (glass cap, inner piece, raised letter), each in its own material; the glass stays see-through. It has no touchpad and no Mute button. The back paddles stay fixed: XInput doesn't carry them. A test (`xboxLayoutModel.test.ts`) checks against the real file that:
+- the credit, the change note and the absence of a glow texture are in the file;
+- all 17 controls are found at the expected places, each face button exactly three pieces and every other control one;
+- the shell, top frame, back paddles, stick rings and other fixed parts stay fixed.
+
+The DualSense and DualShock 4 models include the controllers' own markings (the PS button and the SONY lettering on the top edge). The Xbox-layout model's Xbox logo and wordmark are removed; its rear still shows the paddle labels P1–P4. NEXUS is not affiliated with Sony, Microsoft or GameSir.
 
 ## Hardware checks (not yet done)
 

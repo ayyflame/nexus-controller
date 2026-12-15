@@ -1,8 +1,9 @@
-// Turns a loaded controller model (DualSense or DualShock 4) into a scene
+// Turns a loaded controller model (DualSense, DualShock 4 or Xbox layout) into a scene
 // where every control is its own object (with its own pivot and material),
 // and applies live input to it. The geometry, materials and textures are the
 // model's own; NEXUS only splits the meshes by control (see
-// lib/dualsenseModel.ts and lib/dualshock4Model.ts) and adds glow and motion.
+// lib/dualsenseModel.ts, lib/dualshock4Model.ts and lib/xboxLayoutModel.ts)
+// and adds glow and motion.
 
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -75,9 +76,9 @@ export interface BuiltModel {
   finishUniforms: SkinUniforms[];
   /** Whether finishes (skins) apply to this model (textures painted white). */
   finishes: boolean;
-  /** Every control the controller has (no Mute on a DualShock 4). */
+  /** Every control the controller has (no Mute on a DualShock 4, no touchpad on an Xbox-layout controller). */
   parts: Partial<Record<MacroButton, PartNode>>;
-  /** Touch dots on the touchpad (two, like the hardware). */
+  /** Touch dots on the touchpad (two, like the hardware); none without a touchpad. */
   touchDots: THREE.Mesh[];
   dispose: () => void;
 }
@@ -116,8 +117,14 @@ const TEAL = new THREE.Color("#5fd3e2");
 const ACCENT = new THREE.Color("#7aaeff");
 const MUTE_ORANGE = new THREE.Color("#ff8a3c");
 const BLACK = new THREE.Color(0, 0, 0);
-/** Base colour: the textures carry the colour, so materials stay white. */
+/** Base colour when the file sets none: the textures carry the colour. */
 const WHITE = new THREE.Color(1, 1, 1);
+/** Puts back a material's colour as in the file (most are white; untextured pieces carry their colour here). */
+function resetColour(m: THREE.MeshStandardMaterial): void {
+  const base: unknown = m.userData.nexusBase;
+  if (Array.isArray(base)) m.color.fromArray(base as number[]);
+  else m.color.copy(WHITE);
+}
 
 /** The default camera position in model units: connector anchors are the points of each control seen from here. */
 const DEFAULT_EYE: V3 = (() => {
@@ -146,7 +153,11 @@ export function buildModel(gltf: GLTF, spec: ModelSpec): BuiltModel {
   const pieces = new Map<MacroButton, Array<{ geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial }>>();
   const materials: THREE.MeshStandardMaterial[] = [];
   const finishUniforms: SkinUniforms[] = [];
-  const own = (m: THREE.MeshStandardMaterial) => { materials.push(m); finishUniforms.push(installFinish(m)); created.push(m); };
+  const own = (m: THREE.MeshStandardMaterial) => {
+    // Kept as numbers: glow recolours m.color, and a copy of userData must stay plain data.
+    m.userData.nexusBase = m.color.toArray();
+    materials.push(m); finishUniforms.push(installFinish(m)); created.push(m);
+  };
 
   const meshes: THREE.Mesh[] = [];
   gltf.scene.updateMatrixWorld(true);
@@ -169,11 +180,13 @@ export function buildModel(gltf: GLTF, spec: ModelSpec): BuiltModel {
     // A copy: the loaded (cached) model stays exactly as in the file.
     const source = mesh.material as THREE.MeshStandardMaterial;
     const material = source.clone();
-    // The file marks two materials as see-through, but only the face-button
-    // and D-pad caps really are (handled below); everything else is drawn
-    // opaque, which avoids sorting artefacts.
-    material.transparent = false;
-    material.depthWrite = true;
+    // The DualSense file marks two materials as see-through, but only the
+    // face-button and D-pad caps really are (handled below); everything else
+    // is drawn opaque, which avoids sorting artefacts. A model whose glass
+    // caps are a material of their own lists it in `seeThrough`.
+    const clear = spec.seeThrough?.includes(material.name) ?? false;
+    material.transparent = clear;
+    material.depthWrite = !clear;
     own(material);
     const pos = g.getAttribute("position") as THREE.BufferAttribute;
     const index = g.getIndex();
@@ -246,16 +259,20 @@ export function buildModel(gltf: GLTF, spec: ModelSpec): BuiltModel {
     };
   }
 
-  // Touch points: small glowing discs that sit on the touchpad.
-  const dotGeometry = new THREE.CircleGeometry(0.022, 24);
-  const dotMaterial = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.92, toneMapped: false });
-  created.push(dotGeometry, dotMaterial);
-  const touchDots = [0, 1].map(() => {
-    const m = new THREE.Mesh(dotGeometry, dotMaterial);
-    m.visible = false;
-    parts.touchpad!.motion.add(m);
-    return m;
-  });
+  // Touch points: small glowing discs that sit on the touchpad (if it has one).
+  const touchDots: THREE.Mesh[] = [];
+  const touchpad = parts.touchpad;
+  if (touchpad) {
+    const dotGeometry = new THREE.CircleGeometry(0.022, 24);
+    const dotMaterial = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.92, toneMapped: false });
+    created.push(dotGeometry, dotMaterial);
+    for (let i = 0; i < 2; i++) {
+      const m = new THREE.Mesh(dotGeometry, dotMaterial);
+      m.visible = false;
+      touchpad.motion.add(m);
+      touchDots.push(m);
+    }
+  }
 
   return {
     root, materials, finishUniforms, finishes: spec.finishes, parts, touchDots,
@@ -306,7 +323,7 @@ export function applyVisual(
     for (const m of node.materials) {
       m.emissive.copy(colour);
       m.emissiveIntensity = intensity;
-      m.color.copy(WHITE);
+      resetColour(m);
       if (tint && colour !== MUTE_ORANGE) m.color.multiply(tint);
     }
 
@@ -330,7 +347,8 @@ export function applyVisual(
   }
 
   // Touch points on the touchpad surface (u across, v down).
-  const tp = model.parts.touchpad!;
+  const tp = model.parts.touchpad;
+  if (!tp) return;
   model.touchDots.forEach((dot, i) => {
     const t = vis.touches[i];
     dot.visible = Boolean(t);
