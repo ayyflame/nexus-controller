@@ -182,6 +182,20 @@ pub fn preference(saved: Option<&str>) -> Option<bool> {
 
 // ---- The registry ----------------------------------------------------------
 
+/// A `REG_SZ` value as the registry returns it (UTF-16 little-endian bytes)
+/// turned into text: it stops at the first NUL, and an odd trailing byte is
+/// dropped.
+fn reg_sz_text(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .take_while(|&u| u != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
 #[cfg(windows)]
 pub use registry::Registry;
 
@@ -266,14 +280,7 @@ mod registry {
         fn run_value(&self) -> Result<Option<String>, String> {
             let mut buf = vec![0u8; 4096];
             match self.get(RUN_KEY, RRF_RT_REG_SZ, &mut buf) {
-                Ok(Some(len)) => {
-                    let units: Vec<u16> = buf[..len]
-                        .chunks_exact(2)
-                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                        .take_while(|&u| u != 0)
-                        .collect();
-                    Ok(Some(String::from_utf16_lossy(&units)))
-                }
+                Ok(Some(len)) => Ok(Some(super::reg_sz_text(&buf[..len]))),
                 Ok(None) => Ok(None),
                 Err(e) => Err(fail("read", e)),
             }
@@ -395,6 +402,25 @@ mod tests {
 
     fn exe() -> PathBuf {
         PathBuf::from(r"C:\Users\p\AppData\Local\NEXUS\nexus-desktop.exe")
+    }
+
+    #[test]
+    fn a_registry_string_is_read_up_to_its_terminator() {
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let mut bytes = utf16(r#""C:\Spiele\Ünïcode\nexus-desktop.exe" --background"#);
+        assert_eq!(
+            reg_sz_text(&bytes),
+            r#""C:\Spiele\Ünïcode\nexus-desktop.exe" --background"#
+        );
+        // The terminator and anything after it are not part of the value.
+        bytes.extend(utf16("\0left over"));
+        assert_eq!(
+            reg_sz_text(&bytes),
+            r#""C:\Spiele\Ünïcode\nexus-desktop.exe" --background"#
+        );
+        // An odd trailing byte is dropped, as before.
+        assert_eq!(reg_sz_text(&[b'A', 0, b'B']), "A");
+        assert_eq!(reg_sz_text(&[]), "");
     }
 
     #[test]

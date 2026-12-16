@@ -60,9 +60,17 @@ jobs:
           $sig = Get-AuthenticodeSignature $exe
           Write-Host "Signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid") { throw "ViGEmBus installer signature is not valid" }
-          $p = Start-Process -FilePath $exe -ArgumentList "/exenoui", "/qn", "/norestart" -Wait -PassThru
+          $log = Join-Path $env:RUNNER_TEMP "vigembus-install.log"
+          $p = Start-Process -FilePath $exe -ArgumentList "/exenoui", "/qn", "/norestart", "/L*V", "`"$log`"" -Wait -PassThru
           Write-Host "Installer exit code: $($p.ExitCode)"
-          Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like "*Virtual Gamepad Emulation*" } | Format-List FriendlyName, Status, Class
+          $bus = Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like "*Virtual Gamepad Emulation*" }
+          $bus | Format-List FriendlyName, Status, Class
+          # A failed install (e.g. exit code 1603) used to pass this step and
+          # then show up later as every check failing with BusNotFound.
+          if (-not $bus) {
+            if (Test-Path $log) { Get-Content $log | Select-String -Pattern "Return value 3|Error \d{4}|error" | Select-Object -First 20 | ForEach-Object { Write-Host $_ } }
+            throw "ViGEmBus did not install on this test machine (installer exit code $($p.ExitCode)); no delivery result from it"
+          }
 
       - name: Show Windows edition and Xbox 360 controller driver
         shell: pwsh
@@ -339,9 +347,11 @@ jobs:
   #
   # - the same machine kinds side by side: Windows 11 ARM64 and GitHub's two x64
   #   Windows images (Windows Server 2025 and 2022; GitHub offers no Windows 11
-  #   x64 image). Server may lack Windows' Xbox 360 controller driver (xusb22);
-  #   the driver step says so, and the DualShock 4 rounds, which go through
-  #   Windows HID instead, still measure ViGEmBus there;
+  #   x64 image). Server has no Windows Xbox 360 controller driver (xusb22),
+  #   so a virtual Xbox 360 pad can't start there (run 49842767981: WinError
+  #   483 on Server 2025; ViGEmBus's installer failed with 1603 on Server
+  #   2022). The DualShock 4 rounds, which go through Windows HID instead,
+  #   still measure ViGEmBus on x64;
   # - the same warm-up as the loopback check (every virtual pad ID set up once,
   #   then 2 minutes without device setup), so first-time setup is out;
   # - ViGEmBus-only checks, no NEXUS input code: a fresh 045E:028E pad and its
@@ -382,9 +392,17 @@ jobs:
           $sig = Get-AuthenticodeSignature $exe
           Write-Host "Signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid") { throw "ViGEmBus installer signature is not valid" }
-          $p = Start-Process -FilePath $exe -ArgumentList "/exenoui", "/qn", "/norestart" -Wait -PassThru
+          $log = Join-Path $env:RUNNER_TEMP "vigembus-install.log"
+          $p = Start-Process -FilePath $exe -ArgumentList "/exenoui", "/qn", "/norestart", "/L*V", "`"$log`"" -Wait -PassThru
           Write-Host "Installer exit code: $($p.ExitCode)"
-          Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like "*Virtual Gamepad Emulation*" } | Format-List FriendlyName, Status, Class
+          $bus = Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like "*Virtual Gamepad Emulation*" }
+          $bus | Format-List FriendlyName, Status, Class
+          # A failed install (e.g. exit code 1603) used to pass this step and
+          # then show up later as every check failing with BusNotFound.
+          if (-not $bus) {
+            if (Test-Path $log) { Get-Content $log | Select-String -Pattern "Return value 3|Error \d{4}|error" | Select-Object -First 20 | ForEach-Object { Write-Host $_ } }
+            throw "ViGEmBus did not install on this test machine (installer exit code $($p.ExitCode)); no delivery result from it"
+          }
 
       - name: Machine, Windows edition and Xbox 360 controller driver
         shell: pwsh
@@ -460,7 +478,9 @@ jobs:
         run: |
           log=nexus-delivery.tsv
           summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
-          appeared=$(grep -l -E '^DELIVERY xinput-[0-9]+: sent' round-xinput-*.log 2>/dev/null | wc -l)
+          # `|| true`: no round reaching XInput is a result to report, and
+          # grep finding nothing would otherwise end this step under pipefail.
+          appeared=$( { grep -l -E '^DELIVERY xinput-[0-9]+: sent' round-xinput-*.log 2>/dev/null || true; } | wc -l)
           {
             echo "### $OS"
             echo

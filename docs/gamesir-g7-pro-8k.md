@@ -170,9 +170,23 @@ The loopback workflow (`.github/workflows/xinput-loopback.yml`, Windows 11 ARM64
 
 - **Not caused by the GameSir path.** Delivery degrades with a plain 045E:028E pad as well as with the 3537:1022 stand-in, in either order, and in `xinput_loopback.rs`, which runs no NEXUS XInput input polling at all (runs 48846491763, 48851481897, 49835865878).
 - **Not caused by Windows setting up a new device.** Earlier episodes all began 0–110 s after Windows' first-time setup of a new virtual pad ID (Kernel-PnP event 430), so a warm-up now creates every ID once and waits until Windows has set up nothing for 2 minutes (`vigem_warmup.rs`). With it, run 49835865878 attempt 1 (16 December 2026) still had two episodes and no first-time setup after the warm-up: the loopback test's pad showed no update for over 2 s, and right after a 3537:1022 pad was plugged in 2 of 64 states never arrived. Attempt 2, same commit, delivered everything.
-- **Cause unknown.** It may be ViGEmBus on Windows on ARM, the shared virtual machine, or something else; these runs can't tell. It has not been seen or tested on a user's PC. If it happens there, a game would miss or hold a state for a moment.
+- **Side by side on GitHub's machines (delivery soak, run 49842767981, 16 December 2026).** The same warm-up, then 25 rounds of each of two ViGEmBus-only checks per machine, no NEXUS input code: a fresh 045E:028E pad read back through `XInputGetState` (`vigem_delivery_check.rs`), and NEXUS's own output path as a virtual DualShock 4 read back through Windows HID (`ds4_hid_loopback.rs`).
 
-The workflow therefore fails from time to time without a code change; its delivery verdict and setup-event steps show which case a failure is.
+  | Machine | XInput rounds (64 states each) | HID rounds (DualShock 4) |
+  |---|---|---|
+  | Windows 11 ARM64 (Cobalt 200) | 24 healthy, 1 partial: 2 of 1,600 states never arrived (round 8, 851 ms to send) | 25 of 25 passed |
+  | Windows Server 2025 x64 | not measurable: no Xbox 360 controller driver (xusb22), so the virtual pad never started (WinError 483) | 25 of 25 passed |
+  | Windows Server 2022 x64 | not measured: ViGEmBus's installer failed (exit code 1603) | not measured |
+
+- **What that settles, and what it doesn't.**
+  - *Seen only on ARM64 so far, but not shown to be ARM64-specific.* GitHub offers no Windows 11 x64 machine, and its x64 Server machines have no Xbox 360 controller driver, so the XInput path can't be compared on x64 there.
+  - *In the ViGEmBus → Xbox 360 driver → XInput path, not in NEXUS's code.* It happens in a check that only plugs a ViGEmBus pad and calls `XInputGetState`. Which part of that path (ViGEmBus, Windows' Xbox 360 driver or XInput on ARM64, or the shared virtual machine) is not known.
+  - *ViGEmBus itself delivered every HID state.* 50 of 50 HID rounds passed, on both ARM64 and x64.
+  - *Environmental on this evidence, not proven.* Nothing points at NEXUS, and the same commit passes and fails. It has not been seen or tested on a user's PC; if it happens there, a game would miss or hold a state for a moment.
+  - No production change was made for it.
+- **What would settle it:** the same XInput rounds on a Windows 11 x64 PC with ViGEmBus already installed. That can only be done on a real PC, not on GitHub's machines.
+
+The loopback workflow therefore fails from time to time without a code change; its delivery verdict and setup-event steps show which case a failure is. To repeat the side-by-side comparison, run the same workflow with mode `delivery-soak`.
 
 ## When the controller arrives
 
