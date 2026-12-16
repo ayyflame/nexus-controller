@@ -71,7 +71,7 @@ export function performanceFindings(d: DeviceSnapshot, status: EngineStatus | nu
   }
   if (d.device.model === "gameSirG7Pro8K" && o.active) {
     out.push({ id: "xinput-double", tone: "warn", title: "Games may see the GameSir twice",
-      detail: "The GameSir is itself an Xbox-type (XInput) controller, so games can read it directly as well as NEXUS's virtual controller: inputs may arrive twice, unprocessed and processed. Hiding the GameSir from games needs a change outside NEXUS; see the GameSir notes in the documentation before changing anything.",
+      detail: "The GameSir is itself an Xbox-type (XInput) controller, so games can read it directly as well as NEXUS's virtual controller: inputs may arrive twice, unprocessed and processed. Hiding it needs HidHide's command-line tool, not only its app: on one PC that kept every input in NEXUS while Steam, Windows and a browser saw only NEXUS's controller. It hasn't been checked in a game yet. Steps and caveats are on the Virtual Controller page.",
       action: { label: "Open Virtual Controller", page: "virtual-controller" } });
   }
   if (o.active && o.playerIndex !== null && o.playerIndex > 0 && d.device.model !== "gameSirG7Pro8K") {

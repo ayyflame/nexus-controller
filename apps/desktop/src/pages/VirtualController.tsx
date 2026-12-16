@@ -10,7 +10,9 @@ import { useEngine, usePrimaryDevice } from "../hooks/useEngine";
 import { engineApi, errorMessage } from "../lib/engine";
 import { backendReady, connectionLabel, modelLabel, modelWithRevision, outputLabel, usbIdText } from "../lib/format";
 import { batteryText } from "../lib/diagHealth";
-import { doubleInputAdvice, HIDHIDE_RELEASES } from "../lib/hidhide";
+import {
+  doubleInputAdvice, GAMESIR_FIND_COMMAND, gameSirHideCommand, HIDHIDE_CLOAK_OFF_COMMAND, HIDHIDE_RELEASES,
+} from "../lib/hidhide";
 import { outputSummary } from "../lib/outputStatus";
 import { VIGEMBUS_RELEASES } from "../lib/readiness";
 import {
@@ -277,11 +279,12 @@ function DoubleInputPanel({ active, controllerConnected }: { active: VirtualOutp
   const hidhide = status?.drivers.hidhide;
   const advice = doubleInputAdvice({ hidhide, outputActive, controllerConnected });
   const line = hidHideLine({ hidhide, outputActive });
+  const gameSir = status?.devices.some((d) => d.device.model === "gameSirG7Pro8K") ?? false;
   return (
     <Panel title="Avoid double input (optional)">
       <p className="muted small">
-        Games and Steam can see <b>both</b> your physical DualSense or DualShock 4 and the virtual controller, so a press may count twice.
-        {ds4 && " With DualShock 4 output this is more likely: games that read PlayStation controllers see two of them."}
+        Games and Steam can see <b>both</b> your physical {gameSir ? "GameSir" : "DualSense or DualShock 4"} and the virtual controller, so a press may count twice.
+        {ds4 && " With DualShock 4 output this is more likely: games that read PlayStation controllers see two of them."}{" "}
         HidHide, a free optional driver by the same developer as ViGEmBus, can hide your controller from games while NEXUS keeps reading it.
         NEXUS never installs HidHide or changes its settings; you set it up once in HidHide's own app. It is not required.
       </p>
@@ -322,6 +325,32 @@ function DoubleInputPanel({ active, controllerConnected }: { active: VirtualOutp
           Plugging into a different USB port may show the controller as a new device: tick it again in the Devices tab.
         </p>
       </Advanced>
+      {gameSir && (
+        <Advanced title="GameSir: hide its XInput entry too">
+          <p className="muted small">
+            Ticking the GameSir in HidHide's Devices tab hides only its HID entry. Games that read XInput still see it through its USB XInput entry,
+            which HidHide's app doesn't list; HidHide's command-line tool can hide it. On one PC (owner report, cable) this kept every input in NEXUS
+            while Steam, Windows and a browser saw only NEXUS's controller. <b>It hasn't been checked in a game yet.</b> Your choice: NEXUS never runs these.
+          </p>
+          <ol className="small driver-steps">
+            <li>Close HidHide Configuration Client (the tool can't run while it's open). No administrator prompt is needed.</li>
+            <li>In PowerShell, with the GameSir plugged in, list its entries (this only reads):
+              <div><CopyText text={GAMESIR_FIND_COMMAND} /></div>
+              Note the full path starting <code>USB\VID_3537&amp;PID_…&amp;MI_00\</code> (its XInput entry) and the one starting <code>HID\VID_3537&amp;PID_…&amp;IG_00\</code>.</li>
+            <li>Allow NEXUS, hide both entries and turn hiding on. Replace the two <code>&lt;…&gt;</code> parts with those paths first:
+              <div><CopyText text={gameSirHideCommand(appInfo?.exePath)} /></div></li>
+            <li>Unplug the GameSir and plug it back in.</li>
+            <li>Check: NEXUS still shows live input; <code>joy.cpl</code>, Steam and a gamepad tester show only NEXUS's Xbox 360 controller.</li>
+          </ol>
+          <p className="muted small">
+            Never hide NEXUS's own controller (045E:028E). To show everything again, run this and replug the GameSir:
+          </p>
+          <div className="small"><CopyText text={HIDHIDE_CLOAK_OFF_COMMAND} /></div>
+          <p className="muted small">
+            With the GameSir hidden, games see no controller while NEXUS is closed; another USB port or the 2.4 GHz dongle may appear as a new, unhidden device.
+          </p>
+        </Advanced>
+      )}
       <Advanced title="Undo or recover">
         <ul className="small driver-steps">
           <li><b>Show the controller to games again:</b> HidHide Configuration Client → untick <b>Enable device hiding</b>.</li>

@@ -95,4 +95,8 @@ test("a GameSir with a virtual controller: games may read it twice; no separate 
   assert.deepEqual(ids(gs({ playerIndex: 1 })), ["xinput-double"]);
   assert.deepEqual(ids(gs({ requested: "dualShock4", active: "dualShock4", playerIndex: null })), ["xinput-double"], "games that read XInput still see the GameSir");
   assert.deepEqual(ids(gs({ requested: "disabled", active: null, playerIndex: null })), []);
+  // The advice names what worked (HidHide's command-line tool) without claiming games are covered.
+  const f = performanceFindings(gs({ playerIndex: 1 }), status(), NOW).find((x) => x.id === "xinput-double")!;
+  assert.match(f.detail, /HidHide's command-line tool/);
+  assert.match(f.detail, /hasn't been checked in a game yet/);
 });

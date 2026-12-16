@@ -125,14 +125,24 @@ function gamesStep(i: ReadinessInput, ready: boolean): ReadyStep {
   };
 }
 
-function doubleInputStep({ status }: ReadinessInput): ReadyStep {
+/** A GameSir (XInput) needs its XInput interface hidden, not only the entry HidHide's app lists. */
+const GAMESIR_HIDHIDE =
+  "For a GameSir, ticking it in HidHide's app isn't enough: its XInput entry has to be hidden with HidHide's command-line tool (steps on the Virtual Controller page; not yet checked in a game).";
+
+function doubleInputStep({ status, device }: ReadinessInput): ReadyStep {
   const title = "Double input prevention (optional)";
+  const gameSir = device?.device.model === "gameSirG7Pro8K";
   if (status?.drivers.hidhide === "installed") {
-    return { id: "doubleInput", title, state: "done", detail: "HidHide is installed. Make sure NEXUS is on its Applications list." };
+    return {
+      id: "doubleInput", title, state: "done",
+      detail: `HidHide is installed. Make sure NEXUS is on its Applications list.${gameSir ? ` ${GAMESIR_HIDHIDE}` : ""}`,
+    };
   }
   return {
     id: "doubleInput", title, state: "optional",
-    detail: "If a game (or Steam) reacts twice to one press, turn off its PlayStation controller support or set up HidHide.",
+    detail: gameSir
+      ? "If a game (or Steam) reacts twice to one press, set Steam to ignore the GameSir, or hide it from games with HidHide (steps on the Virtual Controller page)."
+      : "If a game (or Steam) reacts twice to one press, turn off its PlayStation controller support or set up HidHide.",
     action: { label: "How to", page: "controller", tab: "output" },
   };
 }

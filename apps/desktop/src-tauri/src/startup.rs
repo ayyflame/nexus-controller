@@ -13,8 +13,10 @@
 //! The rules are pure functions over [`StartupStore`], so they are tested
 //! without touching the registry.
 
-// Only the Windows build uses the registry; the rules are tested everywhere.
-#![cfg_attr(not(windows), allow(dead_code))]
+// Only the installed (release) Windows build uses the registry, so a debug
+// Windows build doesn't call the rules either (lib.rs:
+// `cfg(all(windows, not(debug_assertions)))`); they are tested everywhere.
+#![cfg_attr(any(not(windows), debug_assertions), allow(dead_code))]
 
 use serde::Serialize;
 use std::path::Path;

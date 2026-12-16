@@ -1,6 +1,6 @@
 # NEXUS Controller Engine
 
-NEXUS is a Windows 11 app that remaps and fine-tunes a **Sony DualSense (PS5) or DualShock 4 (PS4) connected by USB**, or a **GameSir G7 Pro 8K** (read through XInput, wired or 2.4 GHz; untested with the real controller), and sends the result to games as a **virtual Xbox 360 controller** (or, for games that support PlayStation controllers, a **virtual DualShock 4**).
+NEXUS is a Windows 11 app that remaps and fine-tunes a **Sony DualSense (PS5) or DualShock 4 (PS4) connected by USB**, or a **GameSir G7 Pro 8K** (read through XInput, wired or 2.4 GHz; one owner report by cable so far, most checks still open), and sends the result to games as a **virtual Xbox 360 controller** (or, for games that support PlayStation controllers, a **virtual DualShock 4**).
 
 ```
 DualSense or DualShock 4 (USB), or GameSir G7 Pro 8K (XInput) → NEXUS: sticks, triggers, remapping, layers, macros → virtual Xbox 360 or DualShock 4 controller → Windows games
@@ -171,7 +171,7 @@ Full details: [`docs/game-output.md`](docs/game-output.md).
 
 ## Known limitations
 
-- **GameSir G7 Pro 8K:** untested with the real controller (checks GS1–GS17 in [`tests/hardware-verification.md`](tests/hardware-verification.md)). It is read through XInput, so: no Bluetooth; back buttons, M, gyro and vibration aren't available; polling is limited by Windows timers (the achieved rate is shown, far below 8,000 Hz); games can read the GameSir directly as well as NEXUS's virtual controller (double input), and hiding it with HidHide hasn't been tested; NEXUS has no picture of the GameSir itself and shows it on a generic Xbox-layout 3D model with Xbox button names.
+- **GameSir G7 Pro 8K:** mostly untested with the real controller. One owner report by cable (December 2026): detected as 3537:1034 and read, with the virtual output on; the 2.4 GHz dongle and most checks (GS1–GS17 in [`tests/hardware-verification.md`](tests/hardware-verification.md)) are still open. It is read through XInput, so: no Bluetooth; back buttons, M, gyro and vibration aren't available; polling is limited by Windows timers (the achieved rate is shown, far below 8,000 Hz); games can read the GameSir directly as well as NEXUS's virtual controller (double input); hiding its XInput interface with HidHide's command-line tool worked on one PC by cable (Steam, Windows Settings and a browser saw only NEXUS's controller) but hasn't been checked in a game ([`docs/hidhide-setup.md`](docs/hidhide-setup.md#gamesir-g7-pro-8k-xinput)); NEXUS has no picture of the GameSir itself and shows it on a generic Xbox-layout 3D model with Xbox button names.
 - **USB only.** Bluetooth isn't supported, by design, for either controller. The Sony DualShock 4 USB Wireless Adaptor isn't supported either.
 - **DualShock 4:**
   - only Sony's two revisions (CUH-ZCT1, CUH-ZCT2) are recognised. Third-party "DS4-compatible" pads with other USB IDs aren't, and ones that use Sony's IDs are untested;

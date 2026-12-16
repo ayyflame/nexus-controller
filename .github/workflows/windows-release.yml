@@ -196,6 +196,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: x86_64-pc-windows-msvc
+          components: clippy
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -206,6 +207,12 @@ jobs:
 
       - name: Run Rust tests
         run: cargo test --workspace --locked
+
+      # Lints with the real Windows toolchain (cfg(windows) code, debug
+      # profile as the tests build it); the toolchain is pinned above, so a
+      # new Rust release can't add lints here unannounced.
+      - name: Clippy (Windows, warnings as errors)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Scheduling latency probe (informational)
         # Wake-up delay of a blocked thread under full CPU load, at normal

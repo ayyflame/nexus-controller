@@ -117,3 +117,20 @@ test("games: a contradicted player slot is not called player 1 and does not bloc
   assert.match(s.detail, /Player slot unknown/);
   assert.doesNotMatch(s.detail, /as player 1/);
 });
+
+test("double input with a GameSir: Steam or HidHide's command-line tool, never PlayStation advice, not claimed for games", () => {
+  const gs = device({ device: { connection: "usb", model: "gameSirG7Pro8K" } });
+  const off = step(all({ device: gs }), "doubleInput");
+  assert.equal(off.state, "optional");
+  assert.match(off.detail, /Steam to ignore the GameSir/);
+  assert.doesNotMatch(off.detail, /PlayStation/);
+  const on = step(all({ device: gs, status: status({ drivers: { vigembus: "installed", hidhide: "installed" } }) }), "doubleInput");
+  assert.equal(on.state, "done");
+  assert.match(on.detail, /Applications list/);
+  assert.match(on.detail, /isn't enough: its XInput entry has to be hidden with HidHide's command-line tool/);
+  assert.match(on.detail, /not yet checked in a game/);
+  // A DualSense keeps the original wording.
+  assert.equal(step(all({ status: status({ drivers: { vigembus: "installed", hidhide: "installed" } }) }), "doubleInput").detail,
+    "HidHide is installed. Make sure NEXUS is on its Applications list.");
+  assert.match(step(all(), "doubleInput").detail, /PlayStation controller support/);
+});
