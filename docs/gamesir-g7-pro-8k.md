@@ -174,5 +174,30 @@ Run these on the Windows 11 PC, in order, and fill in the GameSir section of [`t
 4. *Live Viewer › Test*: run every step. *Live Viewer › Live*: check sticks rest at 0 and reach every edge, triggers 0–100 %.
 5. *Virtual Controller*: turn Xbox 360 output on; `joy.cpl` should list the virtual controller too. Press each button and check it once in `joy.cpl`'s virtual controller. Note whether games see two controllers (double input).
 6. *Performance*: with the stick moving continuously, note *Measured polling rate*, *Time between polls*, *Input changes seen*, *XInput packet number*, *Reader CPU*, for each polling mode (*Settings › Devices*). Then leave the controller untouched for 5 s in Automatic and note the CPU again.
-7. Unplug the cable while holding A and while a macro plays; plug it back in. Then repeat 2–7 with the **2.4 GHz dongle**.
+7. Unplug the cable while holding A and while a macro plays; plug it back in. Then repeat 2–7 with the **2.4 GHz dongle**, starting with [the dongle's ID](#the-dongles-id-gs2-gs3) below.
 8. *Settings › HID devices › Copy diagnostics report*, save it, and attach it to the results.
+
+### The dongle's ID (GS2, GS3)
+
+The dongle's USB IDs aren't published, and NEXUS doesn't assume them. Record them from Windows itself, so the result doesn't depend on what NEXUS makes of them. Everything here only reads; it changes no setting.
+
+1. Unplug the cable. In NEXUS, turn the virtual output **off** (Virtual Controller page) and leave NEXUS open. NEXUS's own virtual pad is a USB device with Microsoft's Xbox 360 ID (045E:028E); with it gone it can't be mistaken for the dongle.
+2. In PowerShell (no administrator rights needed), list the USB devices before the dongle:
+
+   ```powershell
+   Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USB\VID_*' | Select-Object -ExpandProperty InstanceId | Sort-Object | Set-Content "$env:TEMP\usb-before.txt"
+   ```
+
+3. Plug in the dongle, turn the controller on in 2.4 GHz (XInput/PC) mode, wait 10 s, and list them again and compare:
+
+   ```powershell
+   Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USB\VID_*' | Select-Object -ExpandProperty InstanceId | Sort-Object | Set-Content "$env:TEMP\usb-after.txt"
+   Compare-Object (Get-Content "$env:TEMP\usb-before.txt") (Get-Content "$env:TEMP\usb-after.txt")
+   ```
+
+   Lines marked `=>` are what the dongle added (`USB\VID_xxxx&PID_yyyy…`). Write them all down.
+4. In NEXUS (output still off), *Settings › Devices › GameSir controllers (XInput)* shows what XInput itself reports for the dongle's slot:
+   - **3537:xxxx, read**: NEXUS supports the dongle as is. Continue with GS2 and steps 2–7.
+   - ***Another controller*, 045E:028E or another non-3537 ID (not read)**: the dongle presents itself as a different controller. NEXUS deliberately doesn't read it: with Microsoft's Xbox 360 ID it can't be told apart from a ViGEmBus virtual pad by its ID alone. Report the IDs from steps 3 and 4; supporting it needs a change in NEXUS.
+   - **Nothing in any slot**: note what `joy.cpl` lists.
+5. A HidHide entry made for the cable doesn't cover the dongle: Windows lists the dongle as another device.

@@ -34,6 +34,14 @@ use crate::{BackendStatus, OutputError, VirtualControllerBackend, VirtualDeviceH
 pub const NOT_INSTALLED: &str = "ViGEmBus is not installed. It is an optional third-party driver: \
 see Controller › Virtual Output for how to install it yourself.";
 
+/// The identity NEXUS's virtual Xbox 360 controller reports ([`crate::XBOX360_USB_ID`]).
+fn xbox360_target() -> TargetId {
+    TargetId {
+        vendor: crate::XBOX360_USB_ID.0,
+        product: crate::XBOX360_USB_ID.1,
+    }
+}
+
 fn describe(e: VigemError) -> String {
     match e {
         VigemError::BusNotFound => NOT_INSTALLED.to_owned(),
@@ -190,7 +198,7 @@ impl VirtualControllerBackend for ViGEmBackend {
             VirtualOutputKind::Xbox360 => {
                 let client =
                     Client::connect().map_err(|e| OutputError::Unavailable(describe(e)))?;
-                let mut target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
+                let mut target = Xbox360Wired::new(client, xbox360_target());
                 target.plugin().map_err(backend)?;
                 target.wait_ready().map_err(backend)?;
                 prime(&mut target);
@@ -274,5 +282,17 @@ impl VirtualControllerBackend for ViGEmBackend {
                 .map_err(|e| OutputError::Backend(describe(e)))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_xbox_360_target_keeps_vigembus_default_identity() {
+        let t = xbox360_target();
+        let d = TargetId::XBOX360_WIRED;
+        assert_eq!((t.vendor, t.product), (d.vendor, d.product));
     }
 }

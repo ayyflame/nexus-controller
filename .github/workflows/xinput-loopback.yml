@@ -64,6 +64,35 @@ jobs:
           Get-ChildItem C:\Windows\System32\DriverStore\FileRepository -Filter xusb22.sys -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "driver store: $($_.FullName)" }
           Get-CimInstance Win32_SystemDriver -Filter "Name='xusb22'" | Format-List Name, State, PathName
 
+      # Experiment (test code only): every delivery degradation seen so far
+      # began 0–110 s after Windows' first-time setup of a new virtual pad
+      # hardware ID (Kernel-PnP event 430) on this fresh machine. Each
+      # identity the job uses is created once here, and the job then waits
+      # until Windows has set up no device for 2 minutes, so the checks below
+      # run on a machine like a user's PC, where each ID was set up long ago.
+      # If delivery still degrades, the first-time setup isn't the cause. The
+      # warm-up asserts nothing; the setup-events step lists anything set up
+      # after it.
+      - name: Warm-up - set up each virtual pad identity once
+        run: cargo test --release -p nexus-virtual-controller --locked --test vigem_warmup -- --ignored --nocapture --test-threads=1
+
+      - name: Warm-up - wait until Windows stops setting up devices (2 min quiet, at most 8 min)
+        shell: pwsh
+        run: |
+          $start = Get-Date
+          $quiet = [TimeSpan]::FromMinutes(2)
+          $cap = [TimeSpan]::FromMinutes(8)
+          while ($true) {
+            $last = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Kernel-PnP/Configuration'; StartTime = $start.AddHours(-3) } -MaxEvents 1 -ErrorAction SilentlyContinue
+            $since = if ($last) { (Get-Date) - $last.TimeCreated } else { $quiet }
+            if ($since -ge $quiet) { Write-Host "No device setup for $([int]$since.TotalSeconds) s"; break }
+            if ((Get-Date) - $start -ge $cap) { Write-Host "::warning::Windows was still setting up devices after $($cap.TotalMinutes) min; continuing"; break }
+            Start-Sleep -Seconds 10
+          }
+          $end = (Get-Date).ToUniversalTime()
+          Write-Host "Warm-up ended $($end.ToString('HH:mm:ss')) UTC after waiting $([int]((Get-Date) - $start).TotalSeconds) s"
+          "NEXUS_WARMUP_END=$($end.ToString('o'))" >> $env:GITHUB_ENV
+
       - name: Read the virtual controller back through XInput
         run: cargo test -p nexus-virtual-controller --locked --test xinput_loopback -- --ignored --nocapture
 
@@ -209,6 +238,14 @@ jobs:
             $props = $_.Properties | ForEach-Object { "$($_.Value)" }
             $what = ($props | Select-Object -First 2) -join ' | '
             Write-Host ("PNP {0} {1} {2} {3}" -f $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff'), $_.ProviderName.Replace('Microsoft-Windows-', ''), $_.Id, $what)
+          }
+          if ($env:NEXUS_WARMUP_END) {
+            $end = [DateTime]::Parse($env:NEXUS_WARMUP_END).ToUniversalTime()
+            $late = @($pnp) | Where-Object { $_ -and $_.Id -eq 430 -and $_.TimeCreated.ToUniversalTime() -gt $end }
+            Write-Host "First-time setups (430) after the warm-up ended at $($end.ToString('HH:mm:ss')) UTC: $(@($late).Count)"
+            $late | ForEach-Object { Write-Host ("  {0} {1}" -f $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff'), (($_.Properties | Select-Object -First 1).Value)) }
+          } else {
+            Write-Host "The warm-up didn't finish; no comparison with it."
           }
 
       # Reads the delivery log and the outcomes above; changes no result.

@@ -34,6 +34,13 @@ use serde::Serialize;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+/// The USB vendor and product ID of NEXUS's virtual Xbox 360 controller
+/// (Microsoft's wired Xbox 360 pad, ViGEmBus's default for this target).
+/// Windows reports it through XInput, and NEXUS's XInput input never reads
+/// a slot with this identity, so it never reads its own output back
+/// (`nexus_xinput::exclusion`). The engine's tests check the two agree.
+pub const XBOX360_USB_ID: (u16, u16) = (0x045E, 0x028E);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum BackendStatus {

@@ -22,9 +22,10 @@
 //!   parser. [`driver::GameSirXInputDriver`] ties them to the engine.
 //! - [`stats`]: measured polling rate, call time, timer lateness, CPU.
 //!
-//! Only GameSir controllers (USB vendor `0x3537`) are read. The 8K model's
-//! product ID is not yet verified on hardware, so any GameSir product in
-//! XInput mode is accepted and shown as the G7 Pro 8K; see
+//! Only GameSir controllers (USB vendor `0x3537`) are read. One G7 Pro 8K
+//! identified as `3537:1034` by cable (user report, December 2026); its
+//! 2.4 GHz dongle's ID is still unknown, so any GameSir product in XInput
+//! mode is accepted and shown as the G7 Pro 8K; see
 //! `docs/gamesir-g7-pro-8k.md`.
 
 pub mod api;
@@ -48,8 +49,9 @@ use nexus_device_manager::HidBackend;
 use std::sync::Arc;
 
 /// GameSir's USB vendor ID (Guangzhou Chicken Run Network Technology),
-/// from a public USB log of a G7 Pro (`3537:1022`). To be confirmed for the
-/// 8K model on hardware.
+/// from a public USB log of a G7 Pro (`3537:1022`). A G7 Pro 8K reported
+/// `3537:1034` by cable (user report, 13 December 2026); the dongle is
+/// unchecked.
 pub const VENDOR_ID_GAMESIR: u16 = 0x3537;
 
 /// XInput user indices 0–3.

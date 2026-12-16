@@ -695,3 +695,23 @@ fn processing_runs_on_gamesir_input() {
             .is_some_and(|f| f.buttons & (bits::A | bits::B) == bits::B)
     });
 }
+
+/// The identity layer of the feedback-loop protection rests on one fact:
+/// NEXUS's virtual Xbox 360 controller reports an identity the XInput
+/// input never reads. If the output's USB ID ever changed, this fails
+/// instead of NEXUS silently relying on the reported-slot layer alone.
+#[test]
+fn the_virtual_xbox_controller_identity_is_one_xinput_input_never_reads() {
+    use nexus_xinput::api::SlotIdentity;
+    use nexus_xinput::exclusion::{could_be_nexus_virtual, NEXUS_VIRTUAL_ID};
+    let (vendor_id, product_id) = nexus_virtual_controller::XBOX360_USB_ID;
+    assert_eq!((vendor_id, product_id), NEXUS_VIRTUAL_ID);
+    let own = SlotIdentity {
+        vendor_id,
+        product_id,
+        revision: 0,
+    };
+    assert!(!nexus_xinput::backend::is_supported(&own));
+    assert!(could_be_nexus_virtual(Some(&own)));
+    assert_ne!(vendor_id, VENDOR_ID_GAMESIR);
+}
