@@ -13,6 +13,16 @@ name: XInput loopback check
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "loopback: the full check (default). delivery-soak: only repeated ViGEmBus delivery checks on ARM64 and x64 machines"
+        type: choice
+        options: [loopback, delivery-soak]
+        default: loopback
+      rounds:
+        description: "delivery-soak only: rounds of each check per machine"
+        required: false
+        default: "25"
 
 permissions:
   contents: read
@@ -20,6 +30,7 @@ permissions:
 jobs:
   loopback:
     name: Virtual Xbox 360 controller through XInput
+    if: inputs.mode != 'delivery-soak'
     # Windows Server (windows-latest) may lack the Xbox 360 controller driver
     # that every Windows 10/11 PC has; the Windows 11 runner is the closer match.
     strategy:
@@ -316,3 +327,150 @@ jobs:
           else
             echo "::error::No delivery result after the stand-in ($AFTER; stand-in: $STANDIN)."
           fi
+
+  # How often does ViGEmBus -> Windows delivery fail, and on which machines?
+  #
+  # Run manually: this workflow with mode "delivery-soak".
+  #
+  # The XInput loopback check sometimes loses states or stalls for seconds on
+  # GitHub's Windows 11 ARM64 machines, then recovers (docs/gamesir-g7-pro-8k.md,
+  # "Virtual controller delivery on GitHub's test machines"). This job only
+  # measures; it changes no NEXUS code path and no result:
+  #
+  # - the same machine kinds side by side: Windows 11 ARM64 and GitHub's two x64
+  #   Windows images (Windows Server 2025 and 2022; GitHub offers no Windows 11
+  #   x64 image). Server may lack Windows' Xbox 360 controller driver (xusb22);
+  #   the driver step says so, and the DualShock 4 rounds, which go through
+  #   Windows HID instead, still measure ViGEmBus there;
+  # - the same warm-up as the loopback check (every virtual pad ID set up once,
+  #   then 2 minutes without device setup), so first-time setup is out;
+  # - ViGEmBus-only checks, no NEXUS input code: a fresh 045E:028E pad and its
+  #   64-state check through XInputGetState (vigem_delivery_check.rs), repeated;
+  #   and NEXUS's own output path read back through Windows HID as a virtual
+  #   DualShock 4 (ds4_hid_loopback.rs), repeated.
+  #
+  # A throwaway GitHub-hosted machine only: ViGEmBus is installed from its
+  # official release, as in the loopback check. The NEXUS app never installs or
+  # bundles any driver.
+  soak:
+    name: Delivery soak (${{ matrix.os }})
+    if: inputs.mode == 'delivery-soak'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      NEXUS_DELIVERY_LOG: ${{ github.workspace }}/nexus-delivery.tsv
+      ROUNDS: ${{ inputs.rounds || '25' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install ViGEmBus 1.22.0 on this test machine (official release)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe"
+          $exe = Join-Path $env:RUNNER_TEMP "ViGEmBus_1.22.0.exe"
+          Invoke-WebRequest -Uri $url -OutFile $exe
+          $sig = Get-AuthenticodeSignature $exe
+          Write-Host "Signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "ViGEmBus installer signature is not valid" }
+          $p = Start-Process -FilePath $exe -ArgumentList "/exenoui", "/qn", "/norestart" -Wait -PassThru
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like "*Virtual Gamepad Emulation*" } | Format-List FriendlyName, Status, Class
+
+      - name: Machine, Windows edition and Xbox 360 controller driver
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_OperatingSystem) | Format-List Caption, Version, OSArchitecture
+          (Get-CimInstance Win32_Processor) | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+          Write-Host "xusb22.inf present: $(Test-Path C:\Windows\INF\xusb22.inf)"
+          Get-ChildItem C:\Windows\System32\DriverStore\FileRepository -Filter xusb22.sys -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "driver store: $($_.FullName)" }
+
+      - name: Build the checks
+        run: |
+          cargo test --release -p nexus-virtual-controller --locked --test vigem_warmup --no-run
+          cargo test --release -p nexus-virtual-controller --locked --test vigem_delivery_check --no-run
+          cargo test --release -p nexus-virtual-controller --locked --test ds4_hid_loopback --no-run
+
+      - name: Warm-up - set up each virtual pad identity once
+        continue-on-error: true
+        run: cargo test --release -p nexus-virtual-controller --locked --test vigem_warmup -- --ignored --nocapture --test-threads=1
+
+      - name: Warm-up - wait until Windows stops setting up devices (2 min quiet, at most 8 min)
+        shell: pwsh
+        run: |
+          $start = Get-Date
+          $quiet = [TimeSpan]::FromMinutes(2)
+          $cap = [TimeSpan]::FromMinutes(8)
+          while ($true) {
+            $last = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Kernel-PnP/Configuration'; StartTime = $start.AddHours(-3) } -MaxEvents 1 -ErrorAction SilentlyContinue
+            $since = if ($last) { (Get-Date) - $last.TimeCreated } else { $quiet }
+            if ($since -ge $quiet) { Write-Host "No device setup for $([int]$since.TotalSeconds) s"; break }
+            if ((Get-Date) - $start -ge $cap) { Write-Host "::warning::Windows was still setting up devices after $($cap.TotalMinutes) min; continuing"; break }
+            Start-Sleep -Seconds 10
+          }
+
+      - name: XInput rounds - fresh 045E:028E pad, 64 states each (ViGEmBus only)
+        shell: bash
+        run: |
+          for i in $(seq 1 "$ROUNDS"); do
+            code=0
+            NEXUS_DELIVERY_LABEL="xinput-$i" cargo test --release -q -p nexus-virtual-controller --locked --test vigem_delivery_check -- --ignored --nocapture --test-threads=1 > "round-xinput-$i.log" 2>&1 || code=$?
+            echo "round $i: exit $code $(date -u +%H:%M:%S)"
+            grep -E '^DELIVERY xinput-[0-9]+: (sent|the virtual controller never appeared)' "round-xinput-$i.log" || grep -m1 -E 'panicked|never appeared' "round-xinput-$i.log" || true
+          done
+          exit 0
+
+      - name: HID rounds - NEXUS's virtual DualShock 4 read back through Windows HID
+        shell: bash
+        run: |
+          pass=0; fail=0
+          for i in $(seq 1 "$ROUNDS"); do
+            if cargo test --release -q -p nexus-virtual-controller --locked --test ds4_hid_loopback -- --ignored --nocapture --test-threads=1 > "round-hid-$i.log" 2>&1; then
+              pass=$((pass+1)); echo "round $i: pass $(date -u +%H:%M:%S)"
+            else
+              fail=$((fail+1)); echo "round $i: FAIL $(date -u +%H:%M:%S)"; grep -m3 -E 'panicked|assert|expected' "round-hid-$i.log" || true
+            fi
+          done
+          echo "hid	$pass	$fail" > hid-summary.tsv
+          exit 0
+
+      # Observation only (reads Windows' event logs, changes nothing).
+      - name: Device setup events during this job (UTC)
+        if: always()
+        shell: pwsh
+        run: |
+          $pnp = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Kernel-PnP/Configuration'; StartTime = (Get-Date).AddHours(-3) } -ErrorAction SilentlyContinue
+          $n430 = @($pnp | Where-Object { $_ -and $_.Id -eq 430 }).Count
+          Write-Host "Kernel-PnP/Configuration events: $(@($pnp).Count); first-time setups (430): $n430"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          OS: ${{ matrix.os }}
+        run: |
+          log=nexus-delivery.tsv
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          appeared=$(grep -l -E '^DELIVERY xinput-[0-9]+: sent' round-xinput-*.log 2>/dev/null | wc -l)
+          {
+            echo "### $OS"
+            echo
+            if [ -s "$log" ]; then
+              awk -F'\t' '$1=="delivery"{n++; c[$10]++; lost+=$6; if($9+0>max) max=$9+0}
+                END{printf "XInput rounds measured: %d (healthy %d, partial %d, total failure %d); states never delivered: %d of %d; worst latency %d us\n", n, c["healthy"], c["partial"], c["total-failure"], lost, n*64, max}' "$log"
+            else
+              echo "XInput rounds measured: 0 (the virtual pad never reached XInput: $appeared of $ROUNDS rounds saw it)"
+            fi
+            if [ -s hid-summary.tsv ]; then
+              awk -F'\t' '{printf "HID (DualShock 4) rounds: %d passed, %d failed\n", $2, $3}' hid-summary.tsv
+            fi
+          } | tee -a "$summary"
