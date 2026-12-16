@@ -8,7 +8,10 @@
 //! otherwise (runs 48846491763 and 48851481897, 3 attempts each). That is a
 //! correlation, not a cause. With this warm-up (and the workflow's wait for
 //! setup events to stop) before the checks, the checks show whether
-//! delivery still degrades once no first-time setup is happening. A user's
+//! delivery still degrades once no first-time setup is happening. It did
+//! (run 49835865878 attempt 1, no setup after the warm-up), so first-time
+//! setup isn't the cause; the warm-up stays to keep it out of later runs.
+//! A user's
 //! PC sets up each ID once, the first time it appears, so a warmed-up
 //! machine is the normal state there; the first minutes after NEXUS's very
 //! first virtual controller on a PC are the case this does not cover.

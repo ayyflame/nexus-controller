@@ -164,6 +164,16 @@ Nothing in the shared engine assumes a PlayStation controller for the GameSir: i
   cargo test --release -p nexus-xinput --test vigem_player_index -- --ignored --nocapture --test-threads=1
   ```
 
+### Virtual controller delivery on GitHub's test machines (open)
+
+The loopback workflow (`.github/workflows/xinput-loopback.yml`, Windows 11 ARM64) sends known sequences of 64 states through ViGEmBus and reads each back with `XInputGetState` (`vigem_delivery_check.rs`, `vigem_identity_compare.rs`). Most checks deliver every state. Some runs lose a few states, or stop delivering for seconds, and then recover. What the evidence shows so far:
+
+- **Not caused by the GameSir path.** Delivery degrades with a plain 045E:028E pad as well as with the 3537:1022 stand-in, in either order, and in `xinput_loopback.rs`, which runs no NEXUS XInput input polling at all (runs 48846491763, 48851481897, 49835865878).
+- **Not caused by Windows setting up a new device.** Earlier episodes all began 0–110 s after Windows' first-time setup of a new virtual pad ID (Kernel-PnP event 430), so a warm-up now creates every ID once and waits until Windows has set up nothing for 2 minutes (`vigem_warmup.rs`). With it, run 49835865878 attempt 1 (16 December 2026) still had two episodes and no first-time setup after the warm-up: the loopback test's pad showed no update for over 2 s, and right after a 3537:1022 pad was plugged in 2 of 64 states never arrived. Attempt 2, same commit, delivered everything.
+- **Cause unknown.** It may be ViGEmBus on Windows on ARM, the shared virtual machine, or something else; these runs can't tell. It has not been seen or tested on a user's PC. If it happens there, a game would miss or hold a state for a moment.
+
+The workflow therefore fails from time to time without a code change; its delivery verdict and setup-event steps show which case a failure is.
+
 ## When the controller arrives
 
 Run these on the Windows 11 PC, in order, and fill in the GameSir section of [`tests/hardware-verification.md`](../tests/hardware-verification.md#gamesir-g7-pro-8k-december-2026-needs-windows-and-the-controller).

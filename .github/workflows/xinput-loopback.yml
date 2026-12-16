@@ -70,9 +70,10 @@ jobs:
       # identity the job uses is created once here, and the job then waits
       # until Windows has set up no device for 2 minutes, so the checks below
       # run on a machine like a user's PC, where each ID was set up long ago.
-      # If delivery still degrades, the first-time setup isn't the cause. The
-      # warm-up asserts nothing; the setup-events step lists anything set up
-      # after it.
+      # Result so far: delivery still degraded with the warm-up and no setup
+      # after it (run 49835865878 attempt 1), so first-time setup isn't the
+      # cause; kept so it can't confound later runs. The warm-up asserts
+      # nothing; the setup-events step lists anything set up after it.
       - name: Warm-up - set up each virtual pad identity once
         run: cargo test --release -p nexus-virtual-controller --locked --test vigem_warmup -- --ignored --nocapture --test-threads=1
 
