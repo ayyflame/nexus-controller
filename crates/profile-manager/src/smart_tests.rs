@@ -324,3 +324,61 @@ fn macro_only_export_imports_into_the_library() {
         "imported macros start switched off"
     );
 }
+
+// ---- Macros after a restart ---------------------------------------------------
+
+/// NEXUS's start-up, as `lib.rs` does it: open the saved file, start in the
+/// default profile (if one is chosen), load that profile's macros.
+fn restart(path: &std::path::Path) -> (ProfileStore, Profile, Vec<Macro>) {
+    let mut s = ProfileStore::open(path).unwrap();
+    let profile = s.activate_default_profile().unwrap();
+    let macros = s.list_macros_for(profile.id).unwrap();
+    (s, profile, macros)
+}
+
+fn temp_db(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("nexus-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join("profiles.db")
+}
+
+#[test]
+fn a_macro_switched_on_is_still_on_after_a_restart() {
+    let path = temp_db("macro-restart");
+    {
+        let mut s = ProfileStore::open(&path).unwrap();
+        let m = s
+            .save_macro(mac("Jump", Some(MacroButton::RightStick)))
+            .unwrap();
+        s.set_macro_enabled(&m.id, false).unwrap();
+        s.set_macro_enabled(&m.id, true).unwrap();
+    }
+    let (_, _, macros) = restart(&path);
+    assert!(macros[0].enabled, "{macros:?}");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn a_restart_opens_the_start_up_profile_with_its_own_macros() {
+    let path = temp_db("macro-restart-default");
+    let racing_id;
+    {
+        let mut s = ProfileStore::open(&path).unwrap();
+        let default = s.active_profile().unwrap();
+        s.set_default_profile(Some(default.id)).unwrap();
+        let racing = s.create_profile("Racing").unwrap();
+        racing_id = racing.id;
+        s.set_active_profile(racing.id).unwrap();
+        // Switched on while "Racing" is the profile in use.
+        s.save_macro(mac("Jump", Some(MacroButton::RightStick)))
+            .unwrap();
+    }
+    let (s, profile, macros) = restart(&path);
+    assert_eq!(profile.name, "Default", "start-up profile");
+    assert!(!macros[0].enabled, "off in the start-up profile");
+    assert!(
+        s.list_macros_for(racing_id).unwrap()[0].enabled,
+        "still on in Racing"
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
